@@ -19,7 +19,7 @@ constexpr uint8_t J2_ENDSTOP = 17;
 
 // true  = NO switch wired between GPIO and GND (INPUT_PULLUP, LOW when pressed)
 // false = NC switch wired between GPIO and GND (HIGH when pressed)
-constexpr bool ENDSTOP_ACTIVE_LOW = true;
+constexpr bool ENDSTOP_ACTIVE_LOW = false;
 
 // ================= ARM GEOMETRY (from cad/Writer.FCStd) =================
 // Measured pivot-to-pivot lengths (250 mm carbon pipes + printed joints)

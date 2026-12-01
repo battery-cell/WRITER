@@ -41,6 +41,8 @@ void Arm::begin(PollFn pollFn) {
   pinMode(Config::DRIVER_EN, OUTPUT);
   setEnabled(true);
 
+  j1_.enableOutputs();
+  j2_.enableOutputs();
   j1_.setMinPulseWidth(3);
   j2_.setMinPulseWidth(3);
   j1_.setPinsInverted(Config::J1_INVERT_DIR, false, false);
@@ -193,6 +195,7 @@ bool Arm::homeAxis(AccelStepper& stepper, float stepsPerDeg, uint8_t endstopPin,
     if (!runUntil(-dir * fastSpeed, false, Config::HOME_TIMEOUT_MS / 2)) {
       return false;
     }
+    resetSteppersToCurrent();
     if (!moveRelativeDeg(-dir * Config::HOME_BACKOFF_DEG, fastSpeed)) {
       return false;
     }
