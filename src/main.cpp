@@ -1,585 +1,576 @@
-
-#include <WiFi.h>
+#include <Arduino.h>
 #include <WebServer.h>
-#include <AccelStepper.h>
-#include <ESP32Servo.h>
-#include <math.h>
+#include <WiFi.h>
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
 
-// ================= WIFI =================
+#include "arm.h"
+#include "config.h"
+#include "kinematics.h"
+#include "web_ui.h"
 
-const char* WIFI_SSID = "YOUR_WIFI";
-const char* WIFI_PASS = "YOUR_PASSWORD";
+namespace {
 
+Arm       arm;
 WebServer server(80);
 
-// ================= PIN CONFIG =================
+struct Job {
+  enum class Type : uint8_t {
+    None,
+    HomeAll,
+    HomeJ1,
+    HomeJ2,
+    Travel,
+    DrawLine,
+    Joints,
+    Pen,
+    WriteText
+  };
+  Type  type      = Type::None;
+  float a         = 0.0f;
+  float b         = 0.0f;
+  float height    = Config::DEFAULT_CHAR_HEIGHT;
+  float angle     = 0.0f;
+  bool  flag      = false;
+  char  text[128] = {};
+};
 
-// TMC2209 STEP / DIR
-#define X_STEP 26
-#define X_DIR  27
+Job    pendingJob;
+bool   busy = false;
+String lastMessage = "Ready";
 
-#define Y_STEP 25
-#define Y_DIR  33
+char   serialBuf[160];
+size_t serialLen = 0;
 
-#define J1_STEP 19
-#define J1_DIR  21
-
-#define J2_STEP 22
-#define J2_DIR  23
-
-#define DRIVER_EN 13
-
-// Endstops
-#define X_ENDSTOP 16
-#define Y_ENDSTOP 17
-
-// Pen servo
-#define PEN_SERVO 18
-
-// ================= MACHINE CONFIG =================
-
-// Gantry dimensions
-float GANTRY_X = 400;
-float GANTRY_Y = 0;
-
-// Arm dimensions
-float LINK1 = 180;
-float LINK2 = 180;
-
-// Arm mounting offset
-float BASE_X = 0;
-float BASE_Y = 0;
-
-// Joint limits
-float J1_MIN = -150;
-float J1_MAX = 150;
-
-float J2_MIN = -160;
-float J2_MAX = 160;
-
-// Motor calibration
-float FULL_STEPS = 200;
-float MICROSTEPS = 16;
-
-float BELT_PITCH = 2;
-float PULLEY_TEETH = 20;
-
-float J1_RATIO = 1;
-float J2_RATIO = 1;
-
-// Motion limits
-float GANTRY_SPEED = 80;
-float GANTRY_ACCEL = 250;
-
-float JOINT_SPEED = 90;
-float JOINT_ACCEL = 300;
-
-// Pen servo
-int PEN_UP = 1000;
-int PEN_DOWN = 1800;
-
-// ================= MOTORS =================
-
-AccelStepper X(AccelStepper::DRIVER, X_STEP, X_DIR);
-AccelStepper Y(AccelStepper::DRIVER, Y_STEP, Y_DIR);
-
-AccelStepper J1(AccelStepper::DRIVER, J1_STEP, J1_DIR);
-AccelStepper J2(AccelStepper::DRIVER, J2_STEP, J2_DIR);
-
-Servo pen;
-
-// ================= STATE =================
-
-float gx = 0;
-float gy = 0;
-
-float angle1 = 0;
-float angle2 = 0;
-
-bool homed = false;
-bool jointZeroed = false;
-bool penDown = false;
-bool stopMotion = false;
-
-// ================= CALIBRATION =================
-
-float stepsPerMM() {
-  return (FULL_STEPS * MICROSTEPS) /
-         (BELT_PITCH * PULLEY_TEETH);
+void printStatus() {
+  const Joints j = arm.currentJoints();
+  const Vec2   p = arm.currentPos();
+  Serial.printf(
+      "XY=(%.2f, %.2f) J1=%.2f J2=%.2f PEN=%s MOTORS=%s HOMED=%d SW1=%d SW2=%d STATE=%s MSG=%s\n",
+      p.x, p.y, j.j1, j.j2,
+      arm.isPenDown() ? "DOWN" : "UP",
+      arm.isEnabled() ? "ON" : "OFF",
+      arm.isHomed() ? 1 : 0,
+      arm.isJ1EndstopHit() ? 1 : 0,
+      arm.isJ2EndstopHit() ? 1 : 0,
+      busy ? "BUSY" : "IDLE",
+      lastMessage.c_str());
 }
 
-float stepsPerDegree(float ratio) {
-  return FULL_STEPS * MICROSTEPS * ratio / 360.0;
+void printHelp() {
+  Serial.println(F(
+      "Commands:\n"
+      "  HOME [J1|J2]              Home J1 & J2 (or one joint) using endstops (G28)\n"
+      "  WRITE <x> <y> <h> <text>  Write text at (x,y) with char height h (mm)\n"
+      "  TEXT <text>               Write text at default position/height\n"
+      "  MOVE <x> <y>              Pen up + move to (x,y)\n"
+      "  LINE <x> <y>              Pen down + draw straight line to (x,y)\n"
+      "  JOINTS <j1> <j2>          Move J1 and J2 directly (deg)\n"
+      "  PEN UP|DOWN               Raise or lower pen\n"
+      "  ZERO [j1 j2]              Set current position as (0,0) or (j1,j2)\n"
+      "  ENABLE | DISABLE          Enable or release stepper drivers\n"
+      "  G0/G1 X.. Y.. / G28 / M3 / M5  Basic G-code support\n"
+      "  STATUS | STOP | HELP"));
 }
 
-long mmSteps(float mm) {
-  return lround(mm * stepsPerMM());
+bool queueJob(const Job& job, const char* label) {
+  if (busy || pendingJob.type != Job::Type::None) return false;
+  pendingJob  = job;
+  lastMessage = label;
+  return true;
 }
 
-long angleSteps(float angle, float ratio) {
-  return lround(angle * stepsPerDegree(ratio));
+void triggerStop() {
+  arm.requestStop();
+  pendingJob.type = Job::Type::None;
+  lastMessage     = "Stopped";
 }
 
-// ================= PEN =================
-
-void setPen(bool down) {
-  penDown = down;
-  pen.writeMicroseconds(down ? PEN_DOWN : PEN_UP);
-}
-
-// ================= EMERGENCY STOP =================
-
-void emergencyStop() {
-  stopMotion = true;
-
-  X.stop();
-  Y.stop();
-  J1.stop();
-  J2.stop();
-
-  setPen(false);
-
-  homed = false;
-  jointZeroed = false;
-}
-
-// ================= MOTION EXECUTOR =================
-
-bool executeMotion() {
-
-  unsigned long start = millis();
-
-  while (
-    X.distanceToGo() ||
-    Y.distanceToGo() ||
-    J1.distanceToGo() ||
-    J2.distanceToGo()
-  ) {
-
-    server.handleClient();
-
-    if (stopMotion || millis() - start > 30000) {
-      X.stop();
-      Y.stop();
-      J1.stop();
-      J2.stop();
-
-      while (
-        X.isRunning() ||
-        Y.isRunning() ||
-        J1.isRunning() ||
-        J2.isRunning()
-      ) {
-        X.run();
-        Y.run();
-        J1.run();
-        J2.run();
-        server.handleClient();
+bool parseGCodeCoord(const char* s, char axis, float& out) {
+  const char upper = static_cast<char>(toupper(static_cast<unsigned char>(axis)));
+  for (const char* p = s; *p; ++p) {
+    if (toupper(static_cast<unsigned char>(*p)) == upper &&
+        (p == s || isspace(static_cast<unsigned char>(*(p - 1))))) {
+      char* end = nullptr;
+      const float val = strtof(p + 1, &end);
+      if (end != p + 1) {
+        out = val;
+        return true;
       }
-
-      return false;
     }
+  }
+  return false;
+}
 
-    X.run();
-    Y.run();
-    J1.run();
-    J2.run();
+void handleSerialLine(char* line) {
+  while (*line && isspace(static_cast<unsigned char>(*line))) ++line;
+  size_t len = strlen(line);
+  while (len > 0 && isspace(static_cast<unsigned char>(line[len - 1]))) {
+    line[--len] = '\0';
+  }
+  if (len == 0) return;
+
+  char cmd[16] = {};
+  size_t i = 0;
+  while (line[i] && !isspace(static_cast<unsigned char>(line[i])) &&
+         i + 1 < sizeof(cmd)) {
+    cmd[i] = static_cast<char>(toupper(static_cast<unsigned char>(line[i])));
+    ++i;
+  }
+  char* args = line + i;
+  while (*args && isspace(static_cast<unsigned char>(*args))) ++args;
+
+  // Immediate commands (always allowed, even while busy)
+  if (strcmp(cmd, "STOP") == 0 || strcmp(cmd, "!") == 0) {
+    triggerStop();
+    Serial.println(F("OK: Stopped"));
+    return;
+  }
+  if (strcmp(cmd, "STATUS") == 0 || strcmp(cmd, "?") == 0) {
+    printStatus();
+    return;
+  }
+  if (strcmp(cmd, "HELP") == 0) {
+    printHelp();
+    return;
   }
 
-  return true;
-}
-
-// ================= GANTRY MOVEMENT =================
-
-bool moveGantry(float x, float y) {
-
-  if (!homed) return false;
-
-  if (x < 0 || x > GANTRY_X ||
-      y < 0 || y > GANTRY_Y) {
-    return false;
+  if (busy || pendingJob.type != Job::Type::None) {
+    Serial.println(F("ERR: Busy (send STOP to abort)"));
+    return;
   }
 
-  X.setMaxSpeed(GANTRY_SPEED * stepsPerMM());
-  X.setAcceleration(GANTRY_ACCEL * stepsPerMM());
-
-  Y.setMaxSpeed(GANTRY_SPEED * stepsPerMM());
-  Y.setAcceleration(GANTRY_ACCEL * stepsPerMM());
-
-  X.moveTo(mmSteps(x));
-  Y.moveTo(mmSteps(y));
-
-  if (!executeMotion()) return false;
-
-  gx = x;
-  gy = y;
-
-  return true;
-}
-
-// ================= JOINT MOVEMENT =================
-
-bool moveJoints(float a, float b) {
-
-  if (!jointZeroed) return false;
-
-  if (a < J1_MIN || a > J1_MAX ||
-      b < J2_MIN || b > J2_MAX) {
-    return false;
+  if (strcmp(cmd, "HOME") == 0 || strcmp(cmd, "G28") == 0) {
+    Job job;
+    if (strcasecmp(args, "J1") == 0) {
+      job.type = Job::Type::HomeJ1;
+      queueJob(job, "Homing J1");
+    } else if (strcasecmp(args, "J2") == 0) {
+      job.type = Job::Type::HomeJ2;
+      queueJob(job, "Homing J2");
+    } else if (*args == '\0') {
+      job.type = Job::Type::HomeAll;
+      queueJob(job, "Homing J1 & J2");
+    } else {
+      Serial.println(F("ERR: Usage: HOME [J1|J2]"));
+    }
+    return;
+  }
+  if (strcmp(cmd, "ENABLE") == 0 || strcmp(cmd, "M17") == 0) {
+    arm.setEnabled(true);
+    lastMessage = "Motors enabled";
+    Serial.println(F("OK: Motors enabled"));
+    return;
+  }
+  if (strcmp(cmd, "DISABLE") == 0 || strcmp(cmd, "M18") == 0 ||
+      strcmp(cmd, "M84") == 0) {
+    arm.setEnabled(false);
+    lastMessage = "Motors disabled";
+    Serial.println(F("OK: Motors disabled"));
+    return;
+  }
+  if (strcmp(cmd, "ZERO") == 0) {
+    float j1 = 0.0f, j2 = 0.0f;
+    if (*args) {
+      if (sscanf(args, "%f %f", &j1, &j2) != 2) {
+        Serial.println(F("ERR: Usage: ZERO [j1 j2]"));
+        return;
+      }
+    }
+    if (arm.setZero(j1, j2)) {
+      lastMessage = "Zeroed";
+      Serial.println(F("OK: Zeroed"));
+    } else {
+      Serial.println(F("ERR: Zero angles out of limits"));
+    }
+    return;
+  }
+  if (strcmp(cmd, "PEN") == 0 || strcmp(cmd, "M3") == 0 ||
+      strcmp(cmd, "M5") == 0) {
+    bool down = false;
+    if (strcmp(cmd, "M3") == 0) {
+      down = true;
+    } else if (strcmp(cmd, "M5") == 0) {
+      down = false;
+    } else if (strcasecmp(args, "DOWN") == 0 || strcmp(args, "1") == 0) {
+      down = true;
+    } else if (strcasecmp(args, "UP") == 0 || strcmp(args, "0") == 0) {
+      down = false;
+    } else {
+      Serial.println(F("ERR: Usage: PEN UP|DOWN"));
+      return;
+    }
+    Job job;
+    job.type = Job::Type::Pen;
+    job.flag = down;
+    queueJob(job, down ? "Pen down" : "Pen up");
+    return;
+  }
+  if (strcmp(cmd, "MOVE") == 0 || strcmp(cmd, "LINE") == 0) {
+    float x = 0.0f, y = 0.0f;
+    if (sscanf(args, "%f %f", &x, &y) != 2) {
+      Serial.println(F("ERR: Usage: MOVE|LINE <x> <y>"));
+      return;
+    }
+    Job job;
+    job.type = (cmd[0] == 'M') ? Job::Type::Travel : Job::Type::DrawLine;
+    job.a = x;
+    job.b = y;
+    queueJob(job, cmd[0] == 'M' ? "Moving" : "Drawing line");
+    return;
+  }
+  if (strcmp(cmd, "G0") == 0 || strcmp(cmd, "G00") == 0 ||
+      strcmp(cmd, "G1") == 0 || strcmp(cmd, "G01") == 0) {
+    Vec2 target = arm.currentPos();
+    const bool hasX = parseGCodeCoord(args, 'X', target.x);
+    const bool hasY = parseGCodeCoord(args, 'Y', target.y);
+    if (!hasX && !hasY) {
+      Serial.println(F("ERR: Missing X/Y"));
+      return;
+    }
+    const bool isDraw = (cmd[1] == '1' || (cmd[1] == '0' && cmd[2] == '1'));
+    Job job;
+    job.type = isDraw ? Job::Type::DrawLine : Job::Type::Travel;
+    job.a = target.x;
+    job.b = target.y;
+    queueJob(job, isDraw ? "G1 draw" : "G0 travel");
+    return;
+  }
+  if (strcmp(cmd, "JOINTS") == 0) {
+    float j1 = 0.0f, j2 = 0.0f;
+    if (sscanf(args, "%f %f", &j1, &j2) != 2) {
+      Serial.println(F("ERR: Usage: JOINTS <j1> <j2>"));
+      return;
+    }
+    Job job;
+    job.type = Job::Type::Joints;
+    job.a = j1;
+    job.b = j2;
+    queueJob(job, "Moving joints");
+    return;
+  }
+  if (strcmp(cmd, "TEXT") == 0) {
+    if (!*args) {
+      Serial.println(F("ERR: Usage: TEXT <message>"));
+      return;
+    }
+    Job job;
+    job.type   = Job::Type::WriteText;
+    job.a      = Config::DEFAULT_TEXT_X;
+    job.b      = Config::DEFAULT_TEXT_Y;
+    job.height = Config::DEFAULT_CHAR_HEIGHT;
+    job.angle  = 0.0f;
+    strncpy(job.text, args, sizeof(job.text) - 1);
+    queueJob(job, "Writing text");
+    return;
+  }
+  if (strcmp(cmd, "WRITE") == 0) {
+    float x = 0.0f, y = 0.0f, h = 0.0f;
+    int offset = 0;
+    if (sscanf(args, "%f %f %f %n", &x, &y, &h, &offset) < 3 ||
+        args[offset] == '\0') {
+      Serial.println(F("ERR: Usage: WRITE <x> <y> <height> <text>"));
+      return;
+    }
+    Job job;
+    job.type   = Job::Type::WriteText;
+    job.a      = x;
+    job.b      = y;
+    job.height = h;
+    job.angle  = 0.0f;
+    strncpy(job.text, args + offset, sizeof(job.text) - 1);
+    queueJob(job, "Writing text");
+    return;
   }
 
-  J1.setMaxSpeed(JOINT_SPEED * stepsPerDegree(J1_RATIO));
-  J2.setMaxSpeed(JOINT_SPEED * stepsPerDegree(J2_RATIO));
-
-  J1.setAcceleration(JOINT_ACCEL * stepsPerDegree(J1_RATIO));
-  J2.setAcceleration(JOINT_ACCEL * stepsPerDegree(J2_RATIO));
-
-  J1.moveTo(angleSteps(a, J1_RATIO));
-  J2.moveTo(angleSteps(b, J2_RATIO));
-
-  if (!executeMotion()) return false;
-
-  angle1 = a;
-  angle2 = b;
-
-  return true;
+  Serial.println(F("ERR: Unknown command (type HELP)"));
 }
 
-// ================= FORWARD KINEMATICS =================
-
-void forwardKinematics(float &x, float &y) {
-
-  float a = radians(angle1);
-  float b = radians(angle1 + angle2);
-
-  x = gx + BASE_X +
-      LINK1 * cos(a) +
-      LINK2 * cos(b);
-
-  y = gy + BASE_Y +
-      LINK1 * sin(a) +
-      LINK2 * sin(b);
-}
-
-// ================= INVERSE KINEMATICS =================
-
-bool inverseKinematics(float x, float y,
-                       float &a1, float &a2) {
-
-  float dx = x - gx - BASE_X;
-  float dy = y - gy - BASE_Y;
-
-  float d2 = dx * dx + dy * dy;
-
-  float c2 = (d2 - LINK1 * LINK1 -
-              LINK2 * LINK2) /
-             (2 * LINK1 * LINK2);
-
-  if (c2 < -1 || c2 > 1) return false;
-
-  // Select elbow configuration.
-  float elbow = -1;
-
-  float b = elbow * acos(c2);
-
-  float a = atan2(dy, dx) -
-      atan2(LINK2 * sin(b),
-            LINK1 + LINK2 * cos(b));
-
-  a1 = degrees(a);
-  a2 = degrees(b);
-
-  if (a1 < J1_MIN || a1 > J1_MAX ||
-      a2 < J2_MIN || a2 > J2_MAX) {
-    return false;
-  }
-
-  return true;
-}
-
-// ================= PEN TIP MOVEMENT =================
-
-bool moveTip(float x, float y) {
-
-  float a, b;
-
-  if (!inverseKinematics(x, y, a, b)) {
-    return false;
-  }
-
-  return moveJoints(a, b);
-}
-
-// ================= HOMING =================
-
-bool homeX() {
-
-  pinMode(X_ENDSTOP, INPUT_PULLUP);
-
-  X.setMaxSpeed(20 * stepsPerMM());
-  X.setAcceleration(100 * stepsPerMM());
-
-  X.setSpeed(-20 * stepsPerMM());
-
-  unsigned long start = millis();
-
-  while (digitalRead(X_ENDSTOP) == HIGH) {
-
-    server.handleClient();
-
-    if (stopMotion || millis() - start > 30000)
-      return false;
-
-    X.runSpeed();
-  }
-
-  X.setCurrentPosition(0);
-
-  // Back off from endstop.
-  X.moveTo(mmSteps(5));
-
-  while (X.distanceToGo()) {
-    X.run();
-    server.handleClient();
-    if (stopMotion) return false;
-  }
-
-  X.setCurrentPosition(0);
-  gx = 0;
-
-  return true;
-}
-
-void homeMachine() {
-
-  stopMotion = false;
-  setPen(false);
-
-  if (homeX()) {
-    homed = true;
-  } else {
-    homed = false;
+void pollSerial() {
+  while (Serial.available() > 0) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\n' || c == '\r') {
+      if (serialLen > 0) {
+        serialBuf[serialLen] = '\0';
+        serialLen = 0;
+        handleSerialLine(serialBuf);
+        return;
+      }
+    } else if (serialLen + 1 < sizeof(serialBuf)) {
+      serialBuf[serialLen++] = c;
+    }
   }
 }
 
-// ================= WEB INTERFACE =================
-
-const char webpage[] PROGMEM = R"rawliteral(
-<!DOCTYPE html>
-<html>
-<head>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-body {
- background:#111923;
- color:white;
- font-family:Arial;
- padding:20px;
+void pollIO() {
+  server.handleClient();
+  pollSerial();
 }
-button,input,textarea {
- padding:10px;
- margin:5px;
- border-radius:6px;
-}
-button {
- background:#1976bd;
- color:white;
- border:0;
-}
-section {
- background:#202d3c;
- padding:15px;
- margin:12px 0;
- border-radius:10px;
-}
-</style>
-</head>
-<body>
 
-<h2>Robotic Writing Arm</h2>
-
-<section>
-<h3>Homing</h3>
-<button onclick="send('/home')">Home machine</button>
-<button onclick="send('/stop')">EMERGENCY STOP</button>
-</section>
-
-<section>
-<h3>Gantry</h3>
-X <input id="gx" type="number" value="0">
-Y <input id="gy" type="number" value="0">
-<button onclick="send('/gantry?x='+gx.value+'&y='+gy.value)">
-Move gantry
-</button>
-</section>
-
-<section>
-<h3>Arm joints</h3>
-J1 <input id="j1" type="number" value="0">
-J2 <input id="j2" type="number" value="0">
-<button onclick="send('/joints?a='+j1.value+'&b='+j2.value)">
-Move joints
-</button>
-</section>
-
-<section>
-<h3>Pen</h3>
-<button onclick="send('/pen?down=0')">Pen up</button>
-<button onclick="send('/pen?down=1')">Pen down</button>
-</section>
-
-<section>
-<h3>Pen tip coordinates</h3>
-X <input id="tx" type="number" value="200">
-Y <input id="ty" type="number" value="150">
-<button onclick="send('/tip?x='+tx.value+'&y='+ty.value)">
-Move tip
-</button>
-</section>
-
-<section>
-<h3>Position</h3>
-<button onclick="updateStatus()">Refresh</button>
-<p id="status">Waiting...</p>
-</section>
-
-<script>
-async function send(url) {
-  try {
-    let r = await fetch(url);
-    document.getElementById('status').innerText =
-      await r.text();
-  } catch(e) {
-    document.getElementById('status').innerText = e;
+String escapeJson(const String& s) {
+  String out;
+  out.reserve(s.length() + 4);
+  for (size_t i = 0; i < s.length(); ++i) {
+    const char c = s[i];
+    if (c == '"' || c == '\\') out += '\\';
+    out += c;
   }
+  return out;
 }
-async function updateStatus() {
-  send('/status');
-}
-</script>
-</body>
-</html>
-)rawliteral";
-
-// ================= ROUTES =================
 
 void setupWeb() {
-
-  server.on("/", []() {
-    server.send(200, "text/html", webpage);
+  server.on("/", HTTP_GET, []() {
+    server.send_P(200, "text/html", WEB_UI_HTML);
   });
 
-  server.on("/home", []() {
-    homeMachine();
-    server.send(200, "text/plain",
-      homed ? "Homing complete" : "Homing failed");
+  server.on("/status", HTTP_GET, []() {
+    const Joints j = arm.currentJoints();
+    const Vec2   p = arm.currentPos();
+    char buf[224];
+    snprintf(buf, sizeof(buf),
+             "{\"x\":%.2f,\"y\":%.2f,\"j1\":%.2f,\"j2\":%.2f,"
+             "\"pen\":%d,\"enabled\":%d,\"homed\":%d,\"sw1\":%d,\"sw2\":%d,"
+             "\"busy\":%d,\"msg\":\"%s\"}",
+             p.x, p.y, j.j1, j.j2,
+             arm.isPenDown() ? 1 : 0,
+             arm.isEnabled() ? 1 : 0,
+             arm.isHomed() ? 1 : 0,
+             arm.isJ1EndstopHit() ? 1 : 0,
+             arm.isJ2EndstopHit() ? 1 : 0,
+             busy ? 1 : 0,
+             escapeJson(lastMessage).c_str());
+    server.send(200, "application/json", buf);
   });
 
-  server.on("/stop", []() {
-    emergencyStop();
-    server.send(200, "text/plain", "STOPPED");
+  server.on("/stop", HTTP_GET, []() {
+    triggerStop();
+    server.send(200, "text/plain", "Stopped");
   });
 
-  server.on("/gantry", []() {
-
-    bool ok = moveGantry(
-      server.arg("x").toFloat(),
-      server.arg("y").toFloat()
-    );
-
-    server.send(ok ? 200 : 400, "text/plain",
-      ok ? "Gantry moved" : "Movement rejected");
+  server.on("/home", HTTP_GET, []() {
+    Job job;
+    const String axis = server.arg("axis");
+    const char* label = "Homing J1 & J2";
+    if (axis == "j1") {
+      job.type = Job::Type::HomeJ1;
+      label = "Homing J1";
+    } else if (axis == "j2") {
+      job.type = Job::Type::HomeJ2;
+      label = "Homing J2";
+    } else {
+      job.type = Job::Type::HomeAll;
+    }
+    if (!queueJob(job, label)) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
+    server.send(200, "text/plain", "OK");
   });
 
-  server.on("/joints", []() {
-
-    bool ok = moveJoints(
-      server.arg("a").toFloat(),
-      server.arg("b").toFloat()
-    );
-
-    server.send(ok ? 200 : 400, "text/plain",
-      ok ? "Joints moved" : "Movement rejected");
+  server.on("/motors", HTTP_GET, []() {
+    if (busy) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
+    const bool en = (server.arg("en") != "0");
+    arm.setEnabled(en);
+    lastMessage = en ? "Motors enabled" : "Motors disabled";
+    server.send(200, "text/plain", lastMessage);
   });
 
-  server.on("/tip", []() {
-
-    bool ok = moveTip(
-      server.arg("x").toFloat(),
-      server.arg("y").toFloat()
-    );
-
-    server.send(ok ? 200 : 400, "text/plain",
-      ok ? "Pen tip moved" : "Target unreachable");
+  server.on("/zero", HTTP_GET, []() {
+    if (busy) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
+    const float j1 = server.hasArg("j1") ? server.arg("j1").toFloat() : 0.0f;
+    const float j2 = server.hasArg("j2") ? server.arg("j2").toFloat() : 0.0f;
+    if (!arm.setZero(j1, j2)) {
+      server.send(400, "text/plain", "Zero angles out of limits");
+      return;
+    }
+    lastMessage = "Zeroed";
+    server.send(200, "text/plain", "Zeroed");
   });
 
-  server.on("/pen", []() {
-    setPen(server.arg("down") == "1");
-    server.send(200, "text/plain",
-      penDown ? "Pen down" : "Pen up");
+  server.on("/pen", HTTP_GET, []() {
+    Job job;
+    job.type = Job::Type::Pen;
+    job.flag = (server.arg("down") == "1");
+    if (!queueJob(job, job.flag ? "Pen down" : "Pen up")) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
+    server.send(200, "text/plain", "OK");
   });
 
-  server.on("/status", []() {
+  server.on("/move", HTTP_GET, []() {
+    const float x = server.arg("x").toFloat();
+    const float y = server.arg("y").toFloat();
+    const bool draw = (server.arg("draw") == "1");
+    Joints j{};
+    if (!Kinematics::inverse({x, y}, j)) {
+      server.send(400, "text/plain", "Target unreachable");
+      return;
+    }
+    Job job;
+    job.type = draw ? Job::Type::DrawLine : Job::Type::Travel;
+    job.a = x;
+    job.b = y;
+    if (!queueJob(job, draw ? "Drawing line" : "Moving")) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
+    server.send(200, "text/plain", "OK");
+  });
 
-    float x, y;
-    forwardKinematics(x, y);
+  server.on("/joints", HTTP_GET, []() {
+    const float j1 = server.arg("j1").toFloat();
+    const float j2 = server.arg("j2").toFloat();
+    if (!Kinematics::jointsInLimits({j1, j2})) {
+      server.send(400, "text/plain", "Joint angle out of limits");
+      return;
+    }
+    Job job;
+    job.type = Job::Type::Joints;
+    job.a = j1;
+    job.b = j2;
+    if (!queueJob(job, "Moving joints")) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
+    server.send(200, "text/plain", "OK");
+  });
 
-    String s = "Gantry: " + String(gx) +
-      " mm | J1: " + String(angle1) +
-      " | J2: " + String(angle2) +
-      " | Tip: " + String(x) + ", " +
-      String(y) +
-      " | Homed: " + String(homed);
-
-    server.send(200, "text/plain", s);
+  server.on("/write", HTTP_ANY, []() {
+    String txt = server.arg("text");
+    txt.trim();
+    if (txt.isEmpty()) {
+      server.send(400, "text/plain", "Text is empty");
+      return;
+    }
+    Job job;
+    job.type   = Job::Type::WriteText;
+    job.a      = server.hasArg("x") ? server.arg("x").toFloat() : Config::DEFAULT_TEXT_X;
+    job.b      = server.hasArg("y") ? server.arg("y").toFloat() : Config::DEFAULT_TEXT_Y;
+    job.height = server.hasArg("h") ? server.arg("h").toFloat() : Config::DEFAULT_CHAR_HEIGHT;
+    job.angle  = server.hasArg("a") ? server.arg("a").toFloat() : 0.0f;
+    strncpy(job.text, txt.c_str(), sizeof(job.text) - 1);
+    if (!queueJob(job, "Writing text")) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
+    server.send(200, "text/plain", "OK");
   });
 
   server.begin();
 }
 
-// ================= SETUP =================
-
-void setup() {
-
-  Serial.begin(115200);
-
-  pinMode(DRIVER_EN, OUTPUT);
-  digitalWrite(DRIVER_EN, LOW);
-
-  X.setMinPulseWidth(3);
-  Y.setMinPulseWidth(3);
-  J1.setMinPulseWidth(3);
-  J2.setMinPulseWidth(3);
-
-  pen.setPeriodHertz(50);
-  pen.attach(PEN_SERVO, 500, 2500);
-
-  setPen(false);
-
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-
-  unsigned long start = millis();
-
-  while (WiFi.status() != WL_CONNECTED &&
-         millis() - start < 12000) {
-    delay(300);
+void setupWiFi() {
+  if (Config::WIFI_SSID[0] != '\0') {
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(Config::WIFI_SSID, Config::WIFI_PASS);
+    const uint32_t start = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - start < 8000) {
+      delay(200);
+    }
+    if (WiFi.status() == WL_CONNECTED) {
+      Serial.print(F("WiFi connected: http://"));
+      Serial.println(WiFi.localIP());
+      return;
+    }
   }
 
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.println(WiFi.localIP());
-  } else {
-    WiFi.mode(WIFI_AP);
-    WiFi.softAP("PenRobot", "12345678");
-    Serial.println("Connect to 192.168.4.1");
-  }
-
-  setupWeb();
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(Config::AP_SSID, Config::AP_PASS);
+  Serial.print(F("AP mode ("));
+  Serial.print(Config::AP_SSID);
+  Serial.print(F("): http://"));
+  Serial.println(WiFi.softAPIP());
 }
 
-// ================= LOOP =================
+void executeJob(const Job& job) {
+  busy = true;
+  arm.clearStop();
+
+  bool ok = false;
+  switch (job.type) {
+    case Job::Type::HomeAll:
+      ok = arm.home();
+      lastMessage = ok ? "Homing complete"
+                       : (arm.isStopRequested() ? "Stopped" : "Homing failed");
+      break;
+
+    case Job::Type::HomeJ1:
+      ok = arm.homeJ1();
+      lastMessage = ok ? "J1 homed"
+                       : (arm.isStopRequested() ? "Stopped" : "J1 homing failed");
+      break;
+
+    case Job::Type::HomeJ2:
+      ok = arm.homeJ2();
+      lastMessage = ok ? "J2 homed"
+                       : (arm.isStopRequested() ? "Stopped" : "J2 homing failed");
+      break;
+
+    case Job::Type::Pen:
+      arm.setPen(job.flag);
+      ok = !arm.isStopRequested();
+      lastMessage = ok ? (job.flag ? "Pen down" : "Pen up") : "Stopped";
+      break;
+
+    case Job::Type::Travel:
+      ok = arm.travelTo({job.a, job.b});
+      lastMessage = ok ? "Move complete"
+                       : (arm.isStopRequested() ? "Stopped" : "Move failed");
+      break;
+
+    case Job::Type::DrawLine:
+      ok = arm.drawTo({job.a, job.b});
+      lastMessage = ok ? "Line complete"
+                       : (arm.isStopRequested() ? "Stopped" : "Line unreachable");
+      break;
+
+    case Job::Type::Joints:
+      ok = arm.moveJoints({job.a, job.b});
+      lastMessage = ok ? "Joints moved"
+                       : (arm.isStopRequested() ? "Stopped" : "Joint move failed");
+      break;
+
+    case Job::Type::WriteText:
+      ok = arm.writeText(job.text, job.a, job.b, job.height, job.angle);
+      lastMessage = ok ? "Write complete"
+                       : (arm.isStopRequested() ? "Stopped" : "Text out of reach");
+      break;
+
+    case Job::Type::None:
+      ok = true;
+      break;
+  }
+
+  busy = false;
+  Serial.printf("%s: %s\n", ok ? "OK" : "ERR", lastMessage.c_str());
+}
+
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  arm.begin(pollIO);
+  setupWiFi();
+  setupWeb();
+  Serial.println(F("PenWriter ready. Type HELP for commands."));
+}
 
 void loop() {
-  server.handleClient();
+  pollIO();
+
+  if (!busy && pendingJob.type != Job::Type::None) {
+    const Job job = pendingJob;
+    pendingJob.type = Job::Type::None;
+    executeJob(job);
+  }
+
   delay(1);
 }
