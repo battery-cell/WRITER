@@ -42,7 +42,7 @@ static const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     <button onclick="cmd('/home')">Home All</button>
     <button class="sec" onclick="cmd('/home?axis=j1')">Home J1</button>
     <button class="sec" onclick="cmd('/home?axis=j2')">Home J2</button>
-    <button class="sec" onclick="cmd('/zero?j1=0&j2=0')">Set Zero</button>
+    <button class="sec" onclick="cmd('/zero?j1=-90&j2=0')">Zero (-90°, 0°)</button>
   </div>
   <div class="row" style="margin-top:8px">
     <button class="sec" onclick="cmd('/pen?down=0')">Pen Up</button>
@@ -56,9 +56,9 @@ static const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   <h2>Write Text</h2>
   <textarea id="txt" placeholder="HELLO WORLD">HELLO</textarea>
   <div class="row" style="margin-top:8px">
-    <label>X (mm)<input id="wx" type="number" step="1" value="-100"></label>
+    <label>X (mm)<input id="wx" type="number" step="1" value="-120"></label>
     <label>Y (mm)<input id="wy" type="number" step="1" value="-420"></label>
-    <label>Height<input id="wh" type="number" step="1" value="20"></label>
+    <label>Height<input id="wh" type="number" step="1" value="25"></label>
     <label>Angle<input id="wa" type="number" step="1" value="0"></label>
   </div>
   <div class="row" style="margin-top:10px">
@@ -81,11 +81,12 @@ static const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <div class="card">
   <h2>Move Joints</h2>
   <div class="row">
-    <label>J1 (deg)<input id="j1" type="number" step="1" value="0"></label>
-    <label>J2 (deg)<input id="j2" type="number" step="1" value="0"></label>
+    <label>J1 (-170..-19°)<input id="j1" type="number" step="1" value="-90"></label>
+    <label>J2 (-145..+145°)<input id="j2" type="number" step="1" value="0"></label>
   </div>
   <div class="row" style="margin-top:10px">
     <button class="sec" onclick="cmd('/joints?j1='+v('j1')+'&j2='+v('j2'))">Move Joints</button>
+    <button class="sec" onclick="cmd('/joints?j1=-90&j2=0')">Extend 180° (J2=0)</button>
   </div>
 </div>
 

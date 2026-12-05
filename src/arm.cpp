@@ -5,23 +5,23 @@
 #include "font.h"
 
 Arm::Arm()
-    : j1_(AccelStepper::DRIVER, Config::J1_STEP, Config::J1_DIR),
-      j2_(AccelStepper::DRIVER, Config::J2_STEP, Config::J2_DIR) {}
+    : m1_(AccelStepper::DRIVER, Config::J1_STEP, Config::J1_DIR),
+      m2_(AccelStepper::DRIVER, Config::J2_STEP, Config::J2_DIR) {}
 
-long Arm::j1ToSteps(float deg) {
-  return lroundf(deg * Config::J1_STEPS_PER_DEG);
+long Arm::j1StepsFor(const Joints& j) {
+  return lroundf(j.j1 * Config::J1_STEPS_PER_DEG);
 }
 
-long Arm::j2ToSteps(float deg) {
-  return lroundf(deg * Config::J2_STEPS_PER_DEG);
+long Arm::j2StepsFor(const Joints& j) {
+  return lroundf((Config::COAXIAL_COUPLING * j.j1 + Config::J2_GEAR_RATIO * j.j2) *
+                 Config::MOTOR_STEPS_PER_DEG);
 }
 
-float Arm::stepsToJ1(long steps) {
-  return static_cast<float>(steps) / Config::J1_STEPS_PER_DEG;
-}
-
-float Arm::stepsToJ2(long steps) {
-  return static_cast<float>(steps) / Config::J2_STEPS_PER_DEG;
+Joints Arm::stepsToJoints(long s1, long s2) {
+  const float j1    = static_cast<float>(s1) / Config::J1_STEPS_PER_DEG;
+  const float m2Deg = static_cast<float>(s2) / Config::MOTOR_STEPS_PER_DEG;
+  const float j2    = (m2Deg - Config::COAXIAL_COUPLING * j1) / Config::J2_GEAR_RATIO;
+  return {j1, j2};
 }
 
 bool Arm::readEndstop(uint8_t pin) {
@@ -41,19 +41,19 @@ void Arm::begin(PollFn pollFn) {
   pinMode(Config::DRIVER_EN, OUTPUT);
   setEnabled(true);
 
-  j1_.enableOutputs();
-  j2_.enableOutputs();
-  j1_.setMinPulseWidth(3);
-  j2_.setMinPulseWidth(3);
-  j1_.setPinsInverted(Config::J1_INVERT_DIR, false, false);
-  j2_.setPinsInverted(Config::J2_INVERT_DIR, false, false);
+  m1_.enableOutputs();
+  m2_.enableOutputs();
+  m1_.setMinPulseWidth(3);
+  m2_.setMinPulseWidth(3);
+  m1_.setPinsInverted(Config::M1_INVERT_DIR, false, false);
+  m2_.setPinsInverted(Config::M2_INVERT_DIR, false, false);
 
   pen_.setPeriodHertz(50);
   pen_.attach(Config::PEN_SERVO, 500, 2500);
   pen_.writeMicroseconds(Config::PEN_UP_US);
   penDown_ = false;
 
-  setZero(0.0f, 0.0f);
+  setZero(Config::DEFAULT_ZERO_J1_DEG, Config::DEFAULT_ZERO_J2_DEG);
   homed_ = false;
 }
 
@@ -66,9 +66,10 @@ void Arm::setEnabled(bool enabled) {
 }
 
 bool Arm::setZero(float j1Deg, float j2Deg) {
-  if (!Kinematics::jointsInLimits({j1Deg, j2Deg})) return false;
-  j1_.setCurrentPosition(j1ToSteps(j1Deg));
-  j2_.setCurrentPosition(j2ToSteps(j2Deg));
+  const Joints j{j1Deg, j2Deg};
+  if (!Kinematics::jointsInLimits(j)) return false;
+  m1_.setCurrentPosition(j1StepsFor(j));
+  m2_.setCurrentPosition(j2StepsFor(j));
   homed_ = true;
   return true;
 }
@@ -84,10 +85,8 @@ void Arm::setPen(bool down) {
 }
 
 Joints Arm::currentJoints() const {
-  return {
-    stepsToJ1(const_cast<AccelStepper&>(j1_).currentPosition()),
-    stepsToJ2(const_cast<AccelStepper&>(j2_).currentPosition())
-  };
+  return stepsToJoints(const_cast<AccelStepper&>(m1_).currentPosition(),
+                       const_cast<AccelStepper&>(m2_).currentPosition());
 }
 
 Vec2 Arm::currentPos() const {
@@ -118,112 +117,94 @@ void Arm::waitMs(uint32_t ms) {
 }
 
 void Arm::resetSteppersToCurrent() {
-  j1_.setCurrentPosition(j1_.currentPosition());
-  j2_.setCurrentPosition(j2_.currentPosition());
+  m1_.setCurrentPosition(m1_.currentPosition());
+  m2_.setCurrentPosition(m2_.currentPosition());
 }
 
 void Arm::haltSteppers() {
-  j1_.stop();
-  j2_.stop();
+  m1_.stop();
+  m2_.stop();
   const uint32_t start = millis();
-  while ((j1_.isRunning() || j2_.isRunning()) && (millis() - start < 1000)) {
-    j1_.run();
-    j2_.run();
+  while ((m1_.isRunning() || m2_.isRunning()) && (millis() - start < 1000)) {
+    m1_.run();
+    m2_.run();
   }
   resetSteppersToCurrent();
 }
 
-bool Arm::homeAxis(AccelStepper& stepper, float stepsPerDeg, uint8_t endstopPin,
-                   int8_t homeDir, float homeAngleDeg) {
-  if (!motorsEnabled_ || stopRequested_) return false;
-  const float dir = (homeDir >= 0) ? 1.0f : -1.0f;
+bool Arm::runBothUntilEndstop(float v1StepsS, float v2StepsS, uint8_t endstopPin,
+                              bool wantHit, uint32_t timeoutMs) {
+  const bool runM1 = (fabsf(v1StepsS) >= 0.5f);
+  const bool runM2 = (fabsf(v2StepsS) >= 0.5f);
 
-  const float fastSpeed = Config::HOME_SPEED_DEG_S * stepsPerDeg;
-  const float slowSpeed = Config::HOME_SLOW_DEG_S * stepsPerDeg;
-  const float accel     = Config::JOINT_ACCEL_DEG_S2 * stepsPerDeg;
-
-  stepper.setMaxSpeed(fastSpeed);
-  stepper.setAcceleration(accel);
-
-  auto runUntil = [&](float speed, bool wantHit, uint32_t timeoutMs) -> bool {
-    stepper.setSpeed(speed);
-    const uint32_t start = millis();
-    uint32_t lastPoll = start;
-    uint8_t confirm = 0;
-    while (millis() - start < timeoutMs) {
-      stepper.runSpeed();
-      if (readEndstop(endstopPin) == wantHit) {
-        if (++confirm >= 3) return true;
-      } else {
-        confirm = 0;
-      }
-      if (millis() - lastPoll >= 15) {
-        lastPoll = millis();
-        pump();
-        if (stopRequested_) {
-          resetSteppersToCurrent();
-          return false;
-        }
-      }
-    }
-    resetSteppersToCurrent();
-    return false;
-  };
-
-  auto moveRelativeDeg = [&](float deg, float speed) -> bool {
-    const long delta = lroundf(deg * stepsPerDeg);
-    stepper.setMaxSpeed(speed);
-    stepper.setAcceleration(accel);
-    stepper.move(delta);
-    uint32_t lastPoll = millis();
-    while (stepper.distanceToGo() != 0) {
-      stepper.run();
-      if (millis() - lastPoll >= 15) {
-        lastPoll = millis();
-        pump();
-        if (stopRequested_) {
-          haltSteppers();
-          return false;
-        }
-      }
-    }
-    return true;
-  };
-
-  // If already resting on the endstop, back off until released first
-  if (readEndstop(endstopPin)) {
-    if (!runUntil(-dir * fastSpeed, false, Config::HOME_TIMEOUT_MS / 2)) {
-      return false;
-    }
-    resetSteppersToCurrent();
-    if (!moveRelativeDeg(-dir * Config::HOME_BACKOFF_DEG, fastSpeed)) {
-      return false;
-    }
-    resetSteppersToCurrent();
+  if (runM1) {
+    m1_.setMaxSpeed(fabsf(v1StepsS));
+    m1_.setSpeed(v1StepsS);
+  }
+  if (runM2) {
+    m2_.setMaxSpeed(fabsf(v2StepsS));
+    m2_.setSpeed(v2StepsS);
   }
 
-  // Stage 1: Fast seek to switch
-  if (!runUntil(dir * fastSpeed, true, Config::HOME_TIMEOUT_MS)) {
-    return false;
+  const uint32_t start = millis();
+  uint32_t lastPoll = start;
+  uint8_t confirm = 0;
+
+  while (millis() - start < timeoutMs) {
+    if (runM1) m1_.runSpeed();
+    if (runM2) m2_.runSpeed();
+
+    if (readEndstop(endstopPin) == wantHit) {
+      if (++confirm >= 3) {
+        resetSteppersToCurrent();
+        return true;
+      }
+    } else {
+      confirm = 0;
+    }
+
+    if (millis() - lastPoll >= 15) {
+      lastPoll = millis();
+      pump();
+      if (stopRequested_) {
+        resetSteppersToCurrent();
+        return false;
+      }
+    }
   }
+
   resetSteppersToCurrent();
+  return false;
+}
 
-  // Back off from switch
-  if (!moveRelativeDeg(-dir * Config::HOME_BACKOFF_DEG, fastSpeed)) {
-    return false;
-  }
-  resetSteppersToCurrent();
+bool Arm::moveMotorsRelative(long d1, long d2, float maxV1, float maxV2,
+                             float maxA1, float maxA2) {
+  const long a1 = labs(d1);
+  const long a2 = labs(d2);
+  if (a1 == 0 && a2 == 0) return true;
 
-  // Stage 2: Slow precision touch-off
-  if (!runUntil(dir * slowSpeed, true, Config::HOME_TIMEOUT_MS)) {
-    return false;
-  }
-  stepper.setCurrentPosition(lroundf(homeAngleDeg * stepsPerDeg));
+  const float rv = fmaxf(a1 > 0 ? a1 / maxV1 : 0.0f, a2 > 0 ? a2 / maxV2 : 0.0f);
+  const float ra = fmaxf(a1 > 0 ? a1 / maxA1 : 0.0f, a2 > 0 ? a2 / maxA2 : 0.0f);
 
-  // Pull slightly off switch so it isn't left pressed
-  if (Config::HOME_PULLOFF_DEG > 0.0f) {
-    if (!moveRelativeDeg(-dir * Config::HOME_PULLOFF_DEG, fastSpeed)) {
-      return false;
+  m1_.setMaxSpeed(a1 > 0 ? fmaxf(1.0f, a1 / rv) : maxV1);
+  m2_.setMaxSpeed(a2 > 0 ? fmaxf(1.0f, a2 / rv) : maxV2);
+  m1_.setAcceleration(a1 > 0 ? fmaxf(1.0f, a1 / ra) : maxA1);
+  m2_.setAcceleration(a2 > 0 ? fmaxf(1.0f, a2 / ra) : maxA2);
+
+  m1_.move(d1);
+  m2_.move(d2);
+
+  uint32_t lastPoll = millis();
+  while (m1_.distanceToGo() != 0 || m2_.distanceToGo() != 0) {
+    m1_.run();
+    m2_.run();
+    if (millis() - lastPoll >= 15) {
+      lastPoll = millis();
+      pump();
+      if (stopRequested_) {
+        haltSteppers();
+        return false;
+      }
     }
   }
 
@@ -232,15 +213,114 @@ bool Arm::homeAxis(AccelStepper& stepper, float stepsPerDeg, uint8_t endstopPin,
 }
 
 bool Arm::homeJ1() {
+  if (!motorsEnabled_ || stopRequested_) return false;
   setPen(false);
-  return homeAxis(j1_, Config::J1_STEPS_PER_DEG, Config::J1_ENDSTOP,
-                  Config::J1_HOME_DIR, Config::J1_HOME_ANGLE_DEG);
+
+  const float dir = (Config::J1_HOME_DIR >= 0) ? 1.0f : -1.0f;
+
+  // Coaxial coupling: Motor 2 runs at COAXIAL_COUPLING / J1_GEAR_RATIO (= 0.75)
+  // of Motor 1 speed so relative elbow angle j2 remains unchanged while homing J1.
+  const float fastV1 = Config::HOME_SPEED_DEG_S * Config::J1_STEPS_PER_DEG;
+  const float fastV2 = Config::HOME_SPEED_DEG_S * Config::M2_COUPLED_STEPS_PER_J1_DEG;
+  const float slowV1 = Config::HOME_SLOW_DEG_S  * Config::J1_STEPS_PER_DEG;
+  const float slowV2 = Config::HOME_SLOW_DEG_S  * Config::M2_COUPLED_STEPS_PER_J1_DEG;
+  const float accel1 = Config::JOINT_ACCEL_DEG_S2 * Config::J1_STEPS_PER_DEG;
+  const float accel2 = Config::JOINT_ACCEL_DEG_S2 * Config::M2_COUPLED_STEPS_PER_J1_DEG;
+
+  auto moveJ1Coupled = [&](float degJ1) -> bool {
+    const long d1 = lroundf(degJ1 * Config::J1_STEPS_PER_DEG);
+    const long d2 = lroundf(degJ1 * Config::M2_COUPLED_STEPS_PER_J1_DEG);
+    return moveMotorsRelative(d1, d2, fastV1, fastV2, accel1, accel2);
+  };
+
+  // If already resting on J1 switch, back off until released first
+  if (readEndstop(Config::J1_ENDSTOP)) {
+    if (!runBothUntilEndstop(-dir * fastV1, -dir * fastV2, Config::J1_ENDSTOP,
+                             false, Config::HOME_TIMEOUT_MS / 2)) {
+      return false;
+    }
+    if (!moveJ1Coupled(-dir * Config::HOME_BACKOFF_DEG)) return false;
+  }
+
+  // Stage 1: Fast seek to Shoulder switch
+  if (!runBothUntilEndstop(dir * fastV1, dir * fastV2, Config::J1_ENDSTOP,
+                           true, Config::HOME_TIMEOUT_MS)) {
+    return false;
+  }
+
+  // Back off from switch
+  if (!moveJ1Coupled(-dir * Config::HOME_BACKOFF_DEG)) return false;
+
+  // Stage 2: Slow precision touch-off
+  if (!runBothUntilEndstop(dir * slowV1, dir * slowV2, Config::J1_ENDSTOP,
+                           true, Config::HOME_TIMEOUT_MS)) {
+    return false;
+  }
+
+  // Latch J1 home angle while preserving current J2 estimate
+  const float prevJ2 = currentJoints().j2;
+  const Joints latched{Config::J1_HOME_ANGLE_DEG, prevJ2};
+  m1_.setCurrentPosition(j1StepsFor(latched));
+  m2_.setCurrentPosition(j2StepsFor(latched));
+
+  // Pull slightly off switch so it isn't left pressed
+  if (Config::HOME_PULLOFF_DEG > 0.0f) {
+    if (!moveJ1Coupled(-dir * Config::HOME_PULLOFF_DEG)) return false;
+  }
+
+  return true;
 }
 
 bool Arm::homeJ2() {
+  if (!motorsEnabled_ || stopRequested_) return false;
   setPen(false);
-  return homeAxis(j2_, Config::J2_STEPS_PER_DEG, Config::J2_ENDSTOP,
-                  Config::J2_HOME_DIR, Config::J2_HOME_ANGLE_DEG);
+
+  const float dir = (Config::J2_HOME_DIR >= 0) ? 1.0f : -1.0f;
+
+  // Motor 1 stays stationary; Motor 2 drives elbow relative angle j2 (4.5:1)
+  const float fastV2 = Config::HOME_SPEED_DEG_S * Config::J2_STEPS_PER_DEG;
+  const float slowV2 = Config::HOME_SLOW_DEG_S  * Config::J2_STEPS_PER_DEG;
+  const float accel2 = Config::JOINT_ACCEL_DEG_S2 * Config::J2_STEPS_PER_DEG;
+
+  auto moveJ2Only = [&](float degJ2) -> bool {
+    const long d2 = lroundf(degJ2 * Config::J2_STEPS_PER_DEG);
+    return moveMotorsRelative(0, d2, 1.0f, fastV2, 1.0f, accel2);
+  };
+
+  // If already resting on J2 switch, back off until released first
+  if (readEndstop(Config::J2_ENDSTOP)) {
+    if (!runBothUntilEndstop(0.0f, -dir * fastV2, Config::J2_ENDSTOP,
+                             false, Config::HOME_TIMEOUT_MS / 2)) {
+      return false;
+    }
+    if (!moveJ2Only(-dir * Config::HOME_BACKOFF_DEG)) return false;
+  }
+
+  // Stage 1: Fast seek to Elbow switch
+  if (!runBothUntilEndstop(0.0f, dir * fastV2, Config::J2_ENDSTOP,
+                           true, Config::HOME_TIMEOUT_MS)) {
+    return false;
+  }
+
+  // Back off from switch
+  if (!moveJ2Only(-dir * Config::HOME_BACKOFF_DEG)) return false;
+
+  // Stage 2: Slow precision touch-off
+  if (!runBothUntilEndstop(0.0f, dir * slowV2, Config::J2_ENDSTOP,
+                           true, Config::HOME_TIMEOUT_MS)) {
+    return false;
+  }
+
+  // Latch J2 home angle (-145 deg) relative to current Shoulder angle J1
+  const float curJ1 = currentJoints().j1;
+  m2_.setCurrentPosition(j2StepsFor({curJ1, Config::J2_HOME_ANGLE_DEG}));
+
+  // Pull slightly off switch so it isn't left pressed
+  if (Config::HOME_PULLOFF_DEG > 0.0f) {
+    if (!moveJ2Only(-dir * Config::HOME_PULLOFF_DEG)) return false;
+  }
+
+  return true;
 }
 
 bool Arm::home() {
@@ -256,56 +336,33 @@ bool Arm::moveJoints(const Joints& target) {
   if (!motorsEnabled_ || stopRequested_) return false;
   if (!Kinematics::jointsInLimits(target)) return false;
 
-  const long s1 = j1ToSteps(target.j1);
-  const long s2 = j2ToSteps(target.j2);
-  const long d1 = labs(s1 - j1_.currentPosition());
-  const long d2 = labs(s2 - j2_.currentPosition());
+  const long s1 = j1StepsFor(target);
+  const long s2 = j2StepsFor(target);
+  const long d1 = s1 - m1_.currentPosition();
+  const long d2 = s2 - m2_.currentPosition();
   if (d1 == 0 && d2 == 0) return true;
 
+  // Motor speed & acceleration ceilings derived from joint speed/accel limits
   const float maxV1 = Config::TRAVEL_SPEED_DEG_S * Config::J1_STEPS_PER_DEG;
   const float maxV2 = Config::TRAVEL_SPEED_DEG_S * Config::J2_STEPS_PER_DEG;
   const float maxA1 = Config::JOINT_ACCEL_DEG_S2 * Config::J1_STEPS_PER_DEG;
   const float maxA2 = Config::JOINT_ACCEL_DEG_S2 * Config::J2_STEPS_PER_DEG;
 
-  // Scale non-limiting axis so both joints accelerate and finish together
-  const float rv = fmaxf(d1 / maxV1, d2 / maxV2);
-  const float ra = fmaxf(d1 / maxA1, d2 / maxA2);
-
-  j1_.setMaxSpeed(d1 > 0 ? fmaxf(1.0f, d1 / rv) : maxV1);
-  j2_.setMaxSpeed(d2 > 0 ? fmaxf(1.0f, d2 / rv) : maxV2);
-  j1_.setAcceleration(d1 > 0 ? fmaxf(1.0f, d1 / ra) : maxA1);
-  j2_.setAcceleration(d2 > 0 ? fmaxf(1.0f, d2 / ra) : maxA2);
-
-  j1_.moveTo(s1);
-  j2_.moveTo(s2);
-
-  uint32_t lastPoll = millis();
-  while (j1_.distanceToGo() != 0 || j2_.distanceToGo() != 0) {
-    j1_.run();
-    j2_.run();
-    if (millis() - lastPoll >= 15) {
-      lastPoll = millis();
-      pump();
-      if (stopRequested_) {
-        haltSteppers();
-        return false;
-      }
-    }
-  }
-
-  return true;
+  return moveMotorsRelative(d1, d2, maxV1, maxV2, maxA1, maxA2);
 }
 
 bool Arm::travelTo(const Vec2& target) {
   Joints jTarget{};
-  if (!Kinematics::inverse(target, jTarget)) return false;
+  if (!Kinematics::inverse(target, currentJoints(), jTarget)) return false;
   setPen(false);
   return moveJoints(jTarget);
 }
 
 bool Arm::drawTo(const Vec2& target) {
   if (!motorsEnabled_ || stopRequested_) return false;
-  if (!Kinematics::isSegmentReachable(currentPos(), target)) return false;
+  if (!Kinematics::isSegmentReachable(currentPos(), target, currentJoints())) {
+    return false;
+  }
   setPen(true);
   if (stopRequested_) return false;
   return lineTo(target);
@@ -314,8 +371,9 @@ bool Arm::drawTo(const Vec2& target) {
 bool Arm::lineTo(const Vec2& target) {
   if (!motorsEnabled_ || stopRequested_) return false;
 
-  const Vec2 start = currentPos();
-  if (!Kinematics::isSegmentReachable(start, target)) return false;
+  const Joints startJ = currentJoints();
+  const Vec2   start  = Kinematics::forward(startJ);
+  if (!Kinematics::isSegmentReachable(start, target, startJ)) return false;
 
   const float dx   = target.x - start.x;
   const float dy   = target.y - start.y;
@@ -329,23 +387,25 @@ bool Arm::lineTo(const Vec2& target) {
 
   const float maxV1 = Config::TRAVEL_SPEED_DEG_S * Config::J1_STEPS_PER_DEG;
   const float maxV2 = Config::TRAVEL_SPEED_DEG_S * Config::J2_STEPS_PER_DEG;
-  j1_.setMaxSpeed(maxV1);
-  j2_.setMaxSpeed(maxV2);
+  m1_.setMaxSpeed(maxV1);
+  m2_.setMaxSpeed(maxV2);
 
   uint32_t lastPoll = millis();
+  Joints prevJ = startJ;
 
   for (int i = 1; i <= segments; ++i) {
     const float t = static_cast<float>(i) / static_cast<float>(segments);
     Joints jTarget{};
-    if (!Kinematics::inverse({start.x + dx * t, start.y + dy * t}, jTarget)) {
+    if (!Kinematics::inverse({start.x + dx * t, start.y + dy * t}, prevJ, jTarget)) {
       resetSteppersToCurrent();
       return false;
     }
+    prevJ = jTarget;
 
-    const long s1 = j1ToSteps(jTarget.j1);
-    const long s2 = j2ToSteps(jTarget.j2);
-    const long d1 = s1 - j1_.currentPosition();
-    const long d2 = s2 - j2_.currentPosition();
+    const long s1 = j1StepsFor(jTarget);
+    const long s2 = j2StepsFor(jTarget);
+    const long d1 = s1 - m1_.currentPosition();
+    const long d2 = s2 - m2_.currentPosition();
     if (d1 == 0 && d2 == 0) continue;
 
     float segTime = segDist / Config::DRAW_SPEED_MM_S;
@@ -357,19 +417,19 @@ bool Arm::lineTo(const Vec2& target) {
     if (d1 != 0) {
       float v1 = static_cast<float>(d1) / segTime;
       if (fabsf(v1) < 1.0f) v1 = (d1 > 0) ? 1.0f : -1.0f;
-      j1_.moveTo(s1);
-      j1_.setSpeed(v1);
+      m1_.moveTo(s1);
+      m1_.setSpeed(v1);
     }
     if (d2 != 0) {
       float v2 = static_cast<float>(d2) / segTime;
       if (fabsf(v2) < 1.0f) v2 = (d2 > 0) ? 1.0f : -1.0f;
-      j2_.moveTo(s2);
-      j2_.setSpeed(v2);
+      m2_.moveTo(s2);
+      m2_.setSpeed(v2);
     }
 
-    while (j1_.distanceToGo() != 0 || j2_.distanceToGo() != 0) {
-      if (j1_.distanceToGo() != 0) j1_.runSpeed();
-      if (j2_.distanceToGo() != 0) j2_.runSpeed();
+    while (m1_.distanceToGo() != 0 || m2_.distanceToGo() != 0) {
+      if (m1_.distanceToGo() != 0) m1_.runSpeed();
+      if (m2_.distanceToGo() != 0) m2_.runSpeed();
 
       if (millis() - lastPoll >= 15) {
         lastPoll = millis();
@@ -406,6 +466,7 @@ bool Arm::writeText(const char* text, float startX, float startY,
 
   // Validate all strokes are inside the reachable workspace before putting pen down
   {
+    Joints hintJ = currentJoints();
     float cx = 0.0f;
     float cy = 0.0f;
     for (const char* p = text; *p; ++p) {
@@ -434,8 +495,9 @@ bool Arm::writeText(const char* text, float startX, float startY,
         const Vec2 pt = toWorld(cx + StrokeFont::pointX(glyph[i]),
                                 cy + StrokeFont::pointY(glyph[i]));
         Joints j{};
-        if (!Kinematics::inverse(pt, j)) return false;
-        if (hasPrev && !Kinematics::isSegmentReachable(prev, pt)) return false;
+        if (!Kinematics::inverse(pt, hintJ, j)) return false;
+        if (hasPrev && !Kinematics::isSegmentReachable(prev, pt, hintJ)) return false;
+        hintJ = j;
         prev = pt;
         hasPrev = true;
       }

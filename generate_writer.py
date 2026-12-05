@@ -937,7 +937,11 @@ def build_elbow_pulley_90t():
     pulley, _, _, _, _ = make_gt2_pulley_body(Z_EL_PUL, print_upside_down=True)
     pulley.translate(Vector(0, 0, Z_BELT_BOT))
     # Homing cam pin at R=24.5 mm (clear of Bearing 3 R=21.1 & Elbow_Base col R=17.5!), Z=36.5..44.5
-    cam_ang = math.radians(140.0)
+    # Elbow KW10-Z1P switch lever sits at phi=-135 deg in Elbow_Base frame (body at -153..-139 deg).
+    # Placing cam_ang=+10.0 deg triggers the switch cleanly on the lever at theta2=-145.0 deg
+    # (gliding CW onto the lever with >1 mm body clearance) while leaving -140 deg through 0 deg
+    # (180 deg full extension) all the way to +180 deg completely unobstructed!
+    cam_ang = math.radians(10.0)
     cam = Part.makeCylinder(2.6, Z_BELT_BOT - 36.5 + 0.5,
                             Vector(24.5 * math.cos(cam_ang), 24.5 * math.sin(cam_ang), 36.5))
     part = pulley.fuse(cam)
@@ -1788,6 +1792,23 @@ def generate(output_path):
             all_clear = False
         print(f"  {oa.Name:32s} vs {ob.Name:32s} -> {status}")
     assert all_clear, "Found unexpected overlap in solved assembly!"
+
+    # Verify elbow cam sweep: unobstructed from -139 deg through 0 deg (180 deg straight) to +180 deg,
+    # and cleanly activates LimitSwitch_Elbow_KW10_Z1P lever at theta2 = -145 deg!
+    print("\n=== ELBOW CAM & LIMIT SWITCH SWEEP CHECK ===")
+    sw_el_local = src_kw10.Shape.copy()
+    sw_el_local.Placement = pl_sw_el_loc
+    for test_th2 in (-145.0, -138.0, -90.0, 0.0, 75.0, 90.0, 145.0, 180.0):
+        ep_test = src_elbow_pul.Shape.copy()
+        ep_test.Placement = Placement(Vector(0, 0, 0), Rotation(Vector(0, 0, 1), test_th2))
+        vol_sw = ep_test.common(sw_el_local).Volume
+        vol_eb = ep_test.common(src_elbow_base.Shape).Volume
+        print(f"  theta2={test_th2:+6.1f} deg | vs Elbow_Switch={vol_sw:6.2f} mm3 | vs Elbow_Base={vol_eb:6.2f} mm3")
+        assert vol_eb < 0.05, f"Elbow_Pulley overlaps Elbow_Base at theta2={test_th2}!"
+        if test_th2 == -145.0:
+            assert vol_sw > 0.5, "Elbow cam pin failed to engage LimitSwitch_Elbow at theta2=-145 deg!"
+        else:
+            assert vol_sw < 0.05, f"Elbow cam pin collides with LimitSwitch_Elbow at theta2={test_th2} ({vol_sw:.2f} mm3)!"
 
     FreeCAD.closeDocument(doc.Name)
 

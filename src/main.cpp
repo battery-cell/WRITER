@@ -68,7 +68,7 @@ void printHelp() {
       "  LINE <x> <y>              Pen down + draw straight line to (x,y)\n"
       "  JOINTS <j1> <j2>          Move J1 and J2 directly (deg)\n"
       "  PEN UP|DOWN               Raise or lower pen\n"
-      "  ZERO [j1 j2]              Set current position as (0,0) or (j1,j2)\n"
+      "  ZERO [j1 j2]              Set current position as (-90,0) or (j1,j2)\n"
       "  ENABLE | DISABLE          Enable or release stepper drivers\n"
       "  G0/G1 X.. Y.. / G28 / M3 / M5  Basic G-code support\n"
       "  STATUS | STOP | HELP"));
@@ -171,7 +171,8 @@ void handleSerialLine(char* line) {
     return;
   }
   if (strcmp(cmd, "ZERO") == 0) {
-    float j1 = 0.0f, j2 = 0.0f;
+    float j1 = Config::DEFAULT_ZERO_J1_DEG;
+    float j2 = Config::DEFAULT_ZERO_J2_DEG;
     if (*args) {
       if (sscanf(args, "%f %f", &j1, &j2) != 2) {
         Serial.println(F("ERR: Usage: ZERO [j1 j2]"));
@@ -384,8 +385,10 @@ void setupWeb() {
       server.send(409, "text/plain", "Busy");
       return;
     }
-    const float j1 = server.hasArg("j1") ? server.arg("j1").toFloat() : 0.0f;
-    const float j2 = server.hasArg("j2") ? server.arg("j2").toFloat() : 0.0f;
+    const float j1 = server.hasArg("j1") ? server.arg("j1").toFloat()
+                                         : Config::DEFAULT_ZERO_J1_DEG;
+    const float j2 = server.hasArg("j2") ? server.arg("j2").toFloat()
+                                         : Config::DEFAULT_ZERO_J2_DEG;
     if (!arm.setZero(j1, j2)) {
       server.send(400, "text/plain", "Zero angles out of limits");
       return;
@@ -410,7 +413,7 @@ void setupWeb() {
     const float y = server.arg("y").toFloat();
     const bool draw = (server.arg("draw") == "1");
     Joints j{};
-    if (!Kinematics::inverse({x, y}, j)) {
+    if (!Kinematics::inverse({x, y}, arm.currentJoints(), j)) {
       server.send(400, "text/plain", "Target unreachable");
       return;
     }

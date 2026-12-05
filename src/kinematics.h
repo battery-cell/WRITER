@@ -9,8 +9,8 @@ struct Vec2 {
 };
 
 struct Joints {
-  float j1;  // Shoulder angle (deg)
-  float j2;  // Elbow angle relative to link 1 (deg)
+  float j1;  // Shoulder world angle (deg)
+  float j2;  // Elbow angle relative to upper arm (deg); 0 deg = 180 deg full extension
 };
 
 namespace Kinematics {
@@ -29,8 +29,10 @@ inline float wrapDeg(float deg) {
 }
 
 inline bool jointsInLimits(const Joints& j) {
-  return j.j1 >= Config::J1_MIN_DEG && j.j1 <= Config::J1_MAX_DEG &&
-         j.j2 >= Config::J2_MIN_DEG && j.j2 <= Config::J2_MAX_DEG;
+  return j.j1 >= Config::J1_MIN_DEG - 1e-3f &&
+         j.j1 <= Config::J1_MAX_DEG + 1e-3f &&
+         j.j2 >= Config::J2_MIN_DEG - 1e-3f &&
+         j.j2 <= Config::J2_MAX_DEG + 1e-3f;
 }
 
 inline Vec2 forward(const Joints& j) {
@@ -42,7 +44,10 @@ inline Vec2 forward(const Joints& j) {
   };
 }
 
-inline bool inverse(const Vec2& target, Joints& out) {
+// Solve inverse kinematics supporting both elbow-right (j2 <= 0) and elbow-left (j2 >= 0)
+// branches, including smooth traversal through full 180 deg extension (j2 = 0).
+// When both branches are within joint limits, chooses the branch closest to `hint`.
+inline bool inverse(const Vec2& target, const Joints& hint, Joints& out) {
   const float l1 = Config::LINK1_MM;
   const float l2 = Config::LINK2_MM;
   const float r2 = target.x * target.x + target.y * target.y;
@@ -55,30 +60,70 @@ inline bool inverse(const Vec2& target, Joints& out) {
   if (c2 < -1.0f) c2 = -1.0f;
   if (c2 >  1.0f) c2 =  1.0f;
 
-  const float b = Config::ELBOW_SIGN * acosf(c2);
-  const float a = atan2f(target.y, target.x) -
-                  atan2f(l2 * sinf(b), l1 + l2 * cosf(b));
+  const float absB = acosf(c2);
+  const float phi  = atan2f(target.y, target.x);
 
-  Joints sol{wrapDeg(radToDeg(a)), wrapDeg(radToDeg(b))};
-  if (!jointsInLimits(sol)) return false;
+  const float signs[2] = {Config::DEFAULT_ELBOW_SIGN, -Config::DEFAULT_ELBOW_SIGN};
+  bool   found = false;
+  float  bestCost = 1e9f;
+  Joints bestSol{};
 
-  out = sol;
+  for (int i = 0; i < 2; ++i) {
+    const float b = signs[i] * absB;
+    const float a = phi - atan2f(l2 * sinf(b), l1 + l2 * cosf(b));
+    Joints sol{wrapDeg(radToDeg(a)), wrapDeg(radToDeg(b))};
+    if (!jointsInLimits(sol)) continue;
+
+    // Slight tie-breaker favoring DEFAULT_ELBOW_SIGN when distances are equal
+    const float cost = fabsf(sol.j1 - hint.j1) + fabsf(sol.j2 - hint.j2) +
+                       (i == 0 ? 0.0f : 1e-3f);
+    if (!found || cost < bestCost) {
+      found = true;
+      bestCost = cost;
+      bestSol = sol;
+    }
+  }
+
+  if (!found) return false;
+  out = bestSol;
   return true;
 }
 
-inline bool isSegmentReachable(const Vec2& a, const Vec2& b) {
+inline bool inverse(const Vec2& target, Joints& out) {
+  const Joints defaultHint{Config::DEFAULT_ZERO_J1_DEG,
+                           Config::DEFAULT_ELBOW_SIGN * 45.0f};
+  return inverse(target, defaultHint, out);
+}
+
+// Verify a Cartesian line segment stays within joint limits without an elbow-flip discontinuity.
+inline bool isSegmentReachable(const Vec2& a, const Vec2& b, const Joints& startHint) {
   const float dx   = b.x - a.x;
   const float dy   = b.y - a.y;
   const float dist = hypotf(dx, dy);
   const int steps  = (dist < Config::SEGMENT_MM)
                          ? 1
                          : static_cast<int>(ceilf(dist / Config::SEGMENT_MM));
-  Joints j{};
-  for (int i = 0; i <= steps; ++i) {
+
+  Joints prev{};
+  if (!inverse(a, startHint, prev)) return false;
+
+  for (int i = 1; i <= steps; ++i) {
     const float t = static_cast<float>(i) / static_cast<float>(steps);
-    if (!inverse({a.x + dx * t, a.y + dy * t}, j)) return false;
+    Joints next{};
+    if (!inverse({a.x + dx * t, a.y + dy * t}, prev, next)) return false;
+    // Reject discontinuous elbow branch jumps along a continuous pen-down segment
+    if (fabsf(next.j1 - prev.j1) > 35.0f || fabsf(next.j2 - prev.j2) > 45.0f) {
+      return false;
+    }
+    prev = next;
   }
   return true;
+}
+
+inline bool isSegmentReachable(const Vec2& a, const Vec2& b) {
+  const Joints defaultHint{Config::DEFAULT_ZERO_J1_DEG,
+                           Config::DEFAULT_ELBOW_SIGN * 45.0f};
+  return isSegmentReachable(a, b, defaultHint);
 }
 
 }  // namespace Kinematics
