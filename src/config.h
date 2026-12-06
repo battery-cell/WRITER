@@ -106,12 +106,17 @@ constexpr float DEFAULT_TEXT_X      = -120.0f;
 constexpr float DEFAULT_TEXT_Y      = -420.0f;
 constexpr float DEFAULT_CHAR_HEIGHT =   25.0f;
 
-// ================= WIFI =================
-// Leave WIFI_SSID empty to start directly in AP mode without waiting.
-constexpr const char* WIFI_SSID = "";
-constexpr const char* WIFI_PASS = "";
+// ================= WIFI & NETWORK =================
+// Leave WIFI_SSID empty to start in AP mode unless credentials are saved in NVS via WebApp.
+constexpr const char* WIFI_SSID     = "";
+constexpr const char* WIFI_PASS     = "";
 
-constexpr const char* AP_SSID = "PenWriter";
-constexpr const char* AP_PASS = "12345678";
+constexpr const char* AP_SSID       = "PenWriter";
+constexpr const char* AP_PASS       = "12345678";
+constexpr const char* MDNS_HOSTNAME = "penwriter";
+
+// Park pose after finishing a job (arm folded slightly right/up, clear of center whiteboard)
+constexpr float PARK_J1_DEG = -45.0f;
+constexpr float PARK_J2_DEG = -110.0f;
 
 }  // namespace Config
