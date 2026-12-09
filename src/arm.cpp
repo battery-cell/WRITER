@@ -2,25 +2,26 @@
 
 #include <Arduino.h>
 #include <math.h>
+#include <stdlib.h>
 #include "font.h"
 
 Arm::Arm()
-    : m1_(AccelStepper::DRIVER, Config::J1_STEP, Config::J1_DIR),
-      m2_(AccelStepper::DRIVER, Config::J2_STEP, Config::J2_DIR) {}
+    : m1_(Config::J1_STEP, Config::J1_DIR),
+      m2_(Config::J2_STEP, Config::J2_DIR) {}
 
-long Arm::j1StepsFor(const Joints& j) {
-  return lroundf(j.j1 * Config::J1_STEPS_PER_DEG);
+long Arm::j1StepsFor(const Joints& j) const {
+  return lroundf(j.j1 * j1StepsPerDeg_);
 }
 
-long Arm::j2StepsFor(const Joints& j) {
-  return lroundf((Config::COAXIAL_COUPLING * j.j1 + Config::J2_GEAR_RATIO * j.j2) *
-                 Config::MOTOR_STEPS_PER_DEG);
+long Arm::j2StepsFor(const Joints& j) const {
+  return lroundf((coaxialCoupling_ * j.j1 + j2GearRatio_ * j.j2) *
+                 motorStepsPerDeg_);
 }
 
-Joints Arm::stepsToJoints(long s1, long s2) {
-  const float j1    = static_cast<float>(s1) / Config::J1_STEPS_PER_DEG;
-  const float m2Deg = static_cast<float>(s2) / Config::MOTOR_STEPS_PER_DEG;
-  const float j2    = (m2Deg - Config::COAXIAL_COUPLING * j1) / Config::J2_GEAR_RATIO;
+Joints Arm::stepsToJoints(long s1, long s2) const {
+  const float j1    = static_cast<float>(s1) / j1StepsPerDeg_;
+  const float m2Deg = static_cast<float>(s2) / motorStepsPerDeg_;
+  const float j2    = (m2Deg - coaxialCoupling_ * j1) / j2GearRatio_;
   return {j1, j2};
 }
 
@@ -44,6 +45,37 @@ void Arm::setSpeedConfig(float drawMmS, float travelDegS) {
   travelSpeedDegS_ = constrain(travelDegS, 10.0f, 180.0f);
 }
 
+void Arm::setMechanicsConfig(uint8_t m1Teeth, uint8_t m2Teeth, uint8_t microsteps,
+                             float j1HomeDeg, float j2HomeDeg,
+                             bool m1InvertDir, bool m2InvertDir) {
+  const Joints prev = initialized_ ? currentJoints()
+                                   : Joints{Config::DEFAULT_ZERO_J1_DEG, Config::DEFAULT_ZERO_J2_DEG};
+  const float t1 = static_cast<float>(constrain(m1Teeth, static_cast<uint8_t>(8), static_cast<uint8_t>(60)));
+  const float t2 = static_cast<float>(constrain(m2Teeth, static_cast<uint8_t>(8), static_cast<uint8_t>(60)));
+  const float ms = (microsteps == 1 || microsteps == 2 || microsteps == 4 ||
+                    microsteps == 8 || microsteps == 16 || microsteps == 32)
+                       ? static_cast<float>(microsteps)
+                       : Config::MICROSTEPS;
+
+  motorStepsPerDeg_       = (Config::FULL_STEPS * ms) / 360.0f;
+  j1GearRatio_            = 60.0f / t1;
+  coaxialCoupling_        = 48.0f / t2;
+  j2GearRatio_            = coaxialCoupling_ * Config::J2_STAGE2_RATIO;
+  j1StepsPerDeg_          = motorStepsPerDeg_ * j1GearRatio_;
+  j2StepsPerDeg_          = motorStepsPerDeg_ * j2GearRatio_;
+  m2CoupledStepsPerJ1Deg_ = motorStepsPerDeg_ * coaxialCoupling_;
+  j1HomeDeg_              = j1HomeDeg;
+  j2HomeDeg_              = j2HomeDeg;
+
+  m1_.setDirInverted(m1InvertDir);
+  m2_.setDirInverted(m2InvertDir);
+
+  if (initialized_) {
+    m1_.setCurrentPosition(j1StepsFor(prev));
+    m2_.setCurrentPosition(j2StepsFor(prev));
+  }
+}
+
 void Arm::setPenPulseRaw(int pulseUs) {
   pen_.writeMicroseconds(constrain(pulseUs, 500, 2500));
 }
@@ -54,29 +86,42 @@ void Arm::begin(PollFn pollFn) {
   pinMode(Config::J1_ENDSTOP, INPUT_PULLUP);
   pinMode(Config::J2_ENDSTOP, INPUT_PULLUP);
 
-  pinMode(Config::DRIVER_EN, OUTPUT);
+  pinMode(Config::J1_EN, OUTPUT);
+  if (Config::J2_EN != Config::J1_EN) {
+    pinMode(Config::J2_EN, OUTPUT);
+  }
   setEnabled(true);
 
   m1_.enableOutputs();
   m2_.enableOutputs();
-  m1_.setMinPulseWidth(3);
-  m2_.setMinPulseWidth(3);
-  m1_.setPinsInverted(Config::M1_INVERT_DIR, false, false);
-  m2_.setPinsInverted(Config::M2_INVERT_DIR, false, false);
+  m1_.setMinPulseWidth(Config::STEP_PULSE_US);
+  m2_.setMinPulseWidth(Config::STEP_PULSE_US);
+  m1_.setDirInverted(Config::M1_INVERT_DIR);
+  m2_.setDirInverted(Config::M2_INVERT_DIR);
 
+#if defined(ESP32)
   pen_.setPeriodHertz(50);
+#endif
   pen_.attach(Config::PEN_SERVO, 500, 2500);
   pen_.writeMicroseconds(penUpUs_);
   penDown_ = false;
 
   setZero(Config::DEFAULT_ZERO_J1_DEG, Config::DEFAULT_ZERO_J2_DEG);
   homed_ = false;
+  initialized_ = true;
 }
 
 void Arm::setEnabled(bool enabled) {
   motorsEnabled_ = enabled;
-  digitalWrite(Config::DRIVER_EN, enabled ? LOW : HIGH);
-  if (!enabled) {
+  const uint8_t level = enabled ? LOW : HIGH;
+  digitalWrite(Config::J1_EN, level);
+  if (Config::J2_EN != Config::J1_EN) {
+    digitalWrite(Config::J2_EN, level);
+  }
+  if (enabled) {
+    // DRV8825 requires >= 650 ns after nEN goes LOW before the first STEP edge
+    delayMicroseconds(5);
+  } else {
     homed_ = false;
   }
 }
@@ -101,8 +146,8 @@ void Arm::setPen(bool down) {
 }
 
 Joints Arm::currentJoints() const {
-  return stepsToJoints(const_cast<AccelStepper&>(m1_).currentPosition(),
-                       const_cast<AccelStepper&>(m2_).currentPosition());
+  return stepsToJoints(const_cast<StepDirStepper&>(m1_).currentPosition(),
+                       const_cast<StepDirStepper&>(m2_).currentPosition());
 }
 
 Vec2 Arm::currentPos() const {
@@ -234,18 +279,18 @@ bool Arm::homeJ1() {
 
   const float dir = (Config::J1_HOME_DIR >= 0) ? 1.0f : -1.0f;
 
-  // Coaxial coupling: Motor 2 runs at COAXIAL_COUPLING / J1_GEAR_RATIO (= 0.75)
+  // Coaxial coupling: Motor 2 runs at coaxialCoupling_ / j1GearRatio_
   // of Motor 1 speed so relative elbow angle j2 remains unchanged while homing J1.
-  const float fastV1 = Config::HOME_SPEED_DEG_S * Config::J1_STEPS_PER_DEG;
-  const float fastV2 = Config::HOME_SPEED_DEG_S * Config::M2_COUPLED_STEPS_PER_J1_DEG;
-  const float slowV1 = Config::HOME_SLOW_DEG_S  * Config::J1_STEPS_PER_DEG;
-  const float slowV2 = Config::HOME_SLOW_DEG_S  * Config::M2_COUPLED_STEPS_PER_J1_DEG;
-  const float accel1 = Config::JOINT_ACCEL_DEG_S2 * Config::J1_STEPS_PER_DEG;
-  const float accel2 = Config::JOINT_ACCEL_DEG_S2 * Config::M2_COUPLED_STEPS_PER_J1_DEG;
+  const float fastV1 = Config::HOME_SPEED_DEG_S * j1StepsPerDeg_;
+  const float fastV2 = Config::HOME_SPEED_DEG_S * m2CoupledStepsPerJ1Deg_;
+  const float slowV1 = Config::HOME_SLOW_DEG_S  * j1StepsPerDeg_;
+  const float slowV2 = Config::HOME_SLOW_DEG_S  * m2CoupledStepsPerJ1Deg_;
+  const float accel1 = Config::JOINT_ACCEL_DEG_S2 * j1StepsPerDeg_;
+  const float accel2 = Config::JOINT_ACCEL_DEG_S2 * m2CoupledStepsPerJ1Deg_;
 
   auto moveJ1Coupled = [&](float degJ1) -> bool {
-    const long d1 = lroundf(degJ1 * Config::J1_STEPS_PER_DEG);
-    const long d2 = lroundf(degJ1 * Config::M2_COUPLED_STEPS_PER_J1_DEG);
+    const long d1 = lroundf(degJ1 * j1StepsPerDeg_);
+    const long d2 = lroundf(degJ1 * m2CoupledStepsPerJ1Deg_);
     return moveMotorsRelative(d1, d2, fastV1, fastV2, accel1, accel2);
   };
 
@@ -270,7 +315,7 @@ bool Arm::homeJ1() {
   }
 
   const float prevJ2 = currentJoints().j2;
-  const Joints latched{Config::J1_HOME_ANGLE_DEG, prevJ2};
+  const Joints latched{j1HomeDeg_, prevJ2};
   m1_.setCurrentPosition(j1StepsFor(latched));
   m2_.setCurrentPosition(j2StepsFor(latched));
 
@@ -288,12 +333,12 @@ bool Arm::homeJ2() {
   const float dir = (Config::J2_HOME_DIR >= 0) ? 1.0f : -1.0f;
 
   // Motor 1 stays stationary; Motor 2 drives elbow relative angle j2 (4.5:1)
-  const float fastV2 = Config::HOME_SPEED_DEG_S * Config::J2_STEPS_PER_DEG;
-  const float slowV2 = Config::HOME_SLOW_DEG_S  * Config::J2_STEPS_PER_DEG;
-  const float accel2 = Config::JOINT_ACCEL_DEG_S2 * Config::J2_STEPS_PER_DEG;
+  const float fastV2 = Config::HOME_SPEED_DEG_S * j2StepsPerDeg_;
+  const float slowV2 = Config::HOME_SLOW_DEG_S  * j2StepsPerDeg_;
+  const float accel2 = Config::JOINT_ACCEL_DEG_S2 * j2StepsPerDeg_;
 
   auto moveJ2Only = [&](float degJ2) -> bool {
-    const long d2 = lroundf(degJ2 * Config::J2_STEPS_PER_DEG);
+    const long d2 = lroundf(degJ2 * j2StepsPerDeg_);
     return moveMotorsRelative(0, d2, 1.0f, fastV2, 1.0f, accel2);
   };
 
@@ -318,7 +363,7 @@ bool Arm::homeJ2() {
   }
 
   const float curJ1 = currentJoints().j1;
-  m2_.setCurrentPosition(j2StepsFor({curJ1, Config::J2_HOME_ANGLE_DEG}));
+  m2_.setCurrentPosition(j2StepsFor({curJ1, j2HomeDeg_}));
 
   if (Config::HOME_PULLOFF_DEG > 0.0f) {
     if (!moveJ2Only(-dir * Config::HOME_PULLOFF_DEG)) return false;
@@ -351,10 +396,10 @@ bool Arm::moveJoints(const Joints& target) {
   const long d2 = s2 - m2_.currentPosition();
   if (d1 == 0 && d2 == 0) return true;
 
-  const float maxV1 = travelSpeedDegS_ * Config::J1_STEPS_PER_DEG;
-  const float maxV2 = travelSpeedDegS_ * Config::J2_STEPS_PER_DEG;
-  const float maxA1 = Config::JOINT_ACCEL_DEG_S2 * Config::J1_STEPS_PER_DEG;
-  const float maxA2 = Config::JOINT_ACCEL_DEG_S2 * Config::J2_STEPS_PER_DEG;
+  const float maxV1 = travelSpeedDegS_ * j1StepsPerDeg_;
+  const float maxV2 = travelSpeedDegS_ * j2StepsPerDeg_;
+  const float maxA1 = Config::JOINT_ACCEL_DEG_S2 * j1StepsPerDeg_;
+  const float maxA2 = Config::JOINT_ACCEL_DEG_S2 * j2StepsPerDeg_;
 
   return moveMotorsRelative(d1, d2, maxV1, maxV2, maxA1, maxA2);
 }
@@ -393,8 +438,8 @@ bool Arm::lineTo(const Vec2& target) {
                            : static_cast<int>(ceilf(dist / Config::SEGMENT_MM));
   const float segDist = dist / static_cast<float>(segments);
 
-  const float maxV1 = travelSpeedDegS_ * Config::J1_STEPS_PER_DEG;
-  const float maxV2 = travelSpeedDegS_ * Config::J2_STEPS_PER_DEG;
+  const float maxV1 = travelSpeedDegS_ * j1StepsPerDeg_;
+  const float maxV2 = travelSpeedDegS_ * j2StepsPerDeg_;
   m1_.setMaxSpeed(maxV1);
   m2_.setMaxSpeed(maxV2);
 

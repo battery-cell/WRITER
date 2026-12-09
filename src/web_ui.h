@@ -217,8 +217,8 @@ static const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
           <button onclick="cmd('/move?draw=1&x='+v('mx')+'&y='+v('my'))">Draw Line</button>
         </div>
         <div class="row" style="margin-top:12px">
-          <label class="fld">J1 (-170..-19°)<input id="j1" type="number" step="1" value="-90"></label>
-          <label class="fld">J2 (-145..+145°)<input id="j2" type="number" step="1" value="0"></label>
+          <label class="fld"><span id="j1Lbl">J1 (-170..-19°)</span><input id="j1" type="number" step="1" value="-90"></label>
+          <label class="fld"><span id="j2Lbl">J2 (-145..+145°)</span><input id="j2" type="number" step="1" value="0"></label>
         </div>
         <div class="row" style="margin-top:8px">
           <button class="sec" onclick="cmd('/joints?j1='+v('j1')+'&j2='+v('j2'))">Move Joints</button>
@@ -247,6 +247,38 @@ static const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         <div class="row" style="margin-top:10px">
           <button class="ok" onclick="saveConfig()">Save Calibration</button>
         </div>
+      </div>
+
+      <div class="card">
+        <h2>Arm Geometry &amp; Drive (Saved to Flash)</h2>
+        <div class="row">
+          <label class="fld">Upper Arm L1 (mm)<input id="cL1" type="number" min="50" max="1000" step="0.5" value="325"></label>
+          <label class="fld">Forearm L2 (mm)<input id="cL2" type="number" min="50" max="1000" step="0.5" value="310"></label>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label class="fld">J1 Min (°)<input id="cJ1Min" type="number" min="-180" max="180" step="1" value="-170"></label>
+          <label class="fld">J1 Max (°)<input id="cJ1Max" type="number" min="-180" max="180" step="1" value="-19"></label>
+          <label class="fld">J1 Home (°)<input id="cJ1Home" type="number" min="-180" max="180" step="1" value="-19"></label>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label class="fld">J2 Min (°)<input id="cJ2Min" type="number" min="-180" max="180" step="1" value="-145"></label>
+          <label class="fld">J2 Max (°)<input id="cJ2Max" type="number" min="-180" max="180" step="1" value="145"></label>
+          <label class="fld">J2 Home (°)<input id="cJ2Home" type="number" min="-180" max="180" step="1" value="-145"></label>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label class="fld">M1 Pinion (T)<input id="cM1T" type="number" min="8" max="60" step="1" value="19"></label>
+          <label class="fld">M2 Pinion (T)<input id="cM2T" type="number" min="8" max="60" step="1" value="19"></label>
+          <label class="fld">Microsteps<select id="cMs"><option value="1">1 (Full)</option><option value="2">2</option><option value="4">4</option><option value="8">8</option><option value="16" selected>16</option><option value="32">32</option></select></label>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label class="chk"><input id="cM1Inv" type="checkbox" checked> Invert M1 DIR</label>
+          <label class="chk"><input id="cM2Inv" type="checkbox" checked> Invert M2 DIR</label>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="ok" onclick="saveConfig()">Save Geometry &amp; Drive</button>
+          <button class="sec sm" onclick="resetGeomDefaults()">Defaults</button>
+        </div>
+        <p class="hint">Link lengths L1/L2, joint limits, home angles, pinion teeth (against 60T/48T), and microstepping update IK and the live reach map immediately.</p>
       </div>
 
       <div class="card">
@@ -714,9 +746,32 @@ async function loadConfig() {
     G.l1 = c.l1; G.l2 = c.l2;
     G.j1Min = c.j1Min; G.j1Max = c.j1Max;
     G.j2Min = c.j2Min; G.j2Max = c.j2Max;
+    $('cL1').value = c.l1;
+    $('cL2').value = c.l2;
+    $('cJ1Min').value = c.j1Min;
+    $('cJ1Max').value = c.j1Max;
+    $('cJ2Min').value = c.j2Min;
+    $('cJ2Max').value = c.j2Max;
+    $('cJ1Home').value = c.j1Home;
+    $('cJ2Home').value = c.j2Home;
+    $('cM1T').value = c.m1Teeth;
+    $('cM2T').value = c.m2Teeth;
+    $('cMs').value = String(c.microsteps);
+    $('cM1Inv').checked = !!c.m1Inv;
+    $('cM2Inv').checked = !!c.m2Inv;
+    $('j1Lbl').textContent = `J1 (${c.j1Min}..${c.j1Max}°)`;
+    $('j2Lbl').textContent = `J2 (${c.j2Min}..${c.j2Max}°)`;
     wsCanvas = null;
     drawBoard();
   } catch (_) {}
+}
+
+function resetGeomDefaults() {
+  $('cL1').value = 325; $('cL2').value = 310;
+  $('cJ1Min').value = -170; $('cJ1Max').value = -19; $('cJ1Home').value = -19;
+  $('cJ2Min').value = -145; $('cJ2Max').value = 145; $('cJ2Home').value = -145;
+  $('cM1T').value = 19; $('cM2T').value = 19; $('cMs').value = '16';
+  $('cM1Inv').checked = true; $('cM2Inv').checked = true;
 }
 
 async function saveConfig() {
@@ -727,7 +782,20 @@ async function saveConfig() {
     '&drawSpeed=' + v('cDrawSpd') +
     '&travelSpeed=' + v('cTravSpd') +
     '&autoHome=' + ($('wAutoHome').checked ? '1' : '0') +
-    '&parkAfter=' + ($('wPark').checked ? '1' : '0');
+    '&parkAfter=' + ($('wPark').checked ? '1' : '0') +
+    '&l1=' + v('cL1') +
+    '&l2=' + v('cL2') +
+    '&j1Min=' + v('cJ1Min') +
+    '&j1Max=' + v('cJ1Max') +
+    '&j2Min=' + v('cJ2Min') +
+    '&j2Max=' + v('cJ2Max') +
+    '&j1Home=' + v('cJ1Home') +
+    '&j2Home=' + v('cJ2Home') +
+    '&m1Teeth=' + v('cM1T') +
+    '&m2Teeth=' + v('cM2T') +
+    '&microsteps=' + v('cMs') +
+    '&m1Inv=' + ($('cM1Inv').checked ? '1' : '0') +
+    '&m2Inv=' + ($('cM2Inv').checked ? '1' : '0');
   try {
     const r = await fetch('/config', {
       method: 'POST',
@@ -736,6 +804,7 @@ async function saveConfig() {
     });
     const t = await r.text();
     toast(t, !r.ok);
+    if (r.ok) await loadConfig();
   } catch (e) { toast('Save failed', true); }
 }
 

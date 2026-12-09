@@ -1,10 +1,52 @@
 #pragma once
 
 #include <AccelStepper.h>
+#include <Arduino.h>
+#if defined(ESP32)
 #include <ESP32Servo.h>
+#else
+#include <Servo.h>
+#endif
 #include <vector>
 #include "config.h"
 #include "kinematics.h"
+
+// AccelStepper subclass enforcing explicit DIR setup time before STEP rising edge
+// and configurable STEP pulse width (required for DRV8825 on a 240 MHz ESP32:
+// t_SU(STEP) >= 650 ns, t_H(STEP) >= 650 ns, t_WH/t_WL >= 1.9 us).
+class StepDirStepper : public AccelStepper {
+ public:
+  StepDirStepper(uint8_t stepPin, uint8_t dirPin,
+                 uint16_t dirSetupUs = Config::DIR_SETUP_US,
+                 uint16_t stepPulseUs = Config::STEP_PULSE_US)
+      : AccelStepper(AccelStepper::DRIVER, stepPin, dirPin),
+        dirSetupUs_(dirSetupUs),
+        stepPulseUs_(stepPulseUs) {}
+
+  void setDirInverted(bool dirInvert) {
+    setPinsInverted(dirInvert, false, false);
+    lastDir_ = -1;
+  }
+
+ protected:
+  void step1(long step) override {
+    (void)step;
+    const uint8_t dirMask = _direction ? 0b10 : 0b00;
+    if (lastDir_ != static_cast<int8_t>(_direction)) {
+      setOutputPins(dirMask);
+      if (dirSetupUs_ > 0) delayMicroseconds(dirSetupUs_);
+      lastDir_ = static_cast<int8_t>(_direction);
+    }
+    setOutputPins(dirMask | 0b01);  // STEP HIGH
+    delayMicroseconds(stepPulseUs_);
+    setOutputPins(dirMask);         // STEP LOW
+  }
+
+ private:
+  uint16_t dirSetupUs_;
+  uint16_t stepPulseUs_;
+  int8_t   lastDir_ = -1;
+};
 
 class Arm {
  public:
@@ -17,6 +59,10 @@ class Arm {
   // Runtime tuning (can be updated from WebApp / NVS without reboot)
   void setPenConfig(int upUs, int downUs, uint16_t settleMs);
   void setSpeedConfig(float drawMmS, float travelDegS);
+  void setMechanicsConfig(uint8_t m1Teeth, uint8_t m2Teeth, uint8_t microsteps,
+                          float j1HomeDeg, float j2HomeDeg,
+                          bool m1InvertDir = Config::M1_INVERT_DIR,
+                          bool m2InvertDir = Config::M2_INVERT_DIR);
   void setPenPulseRaw(int pulseUs);
 
   // State & configuration
@@ -69,9 +115,9 @@ class Arm {
   bool drawPaths(const std::vector<std::vector<Vec2>>& paths);
 
  private:
-  static long   j1StepsFor(const Joints& j);
-  static long   j2StepsFor(const Joints& j);
-  static Joints stepsToJoints(long s1, long s2);
+  long   j1StepsFor(const Joints& j) const;
+  long   j2StepsFor(const Joints& j) const;
+  Joints stepsToJoints(long s1, long s2) const;
   static bool   readEndstop(uint8_t pin);
 
   bool runBothUntilEndstop(float v1StepsS, float v2StepsS, uint8_t endstopPin,
@@ -84,8 +130,8 @@ class Arm {
   void resetSteppersToCurrent();
   void haltSteppers();
 
-  AccelStepper m1_;  // Motor 1: Shoulder 15T -> 60T (4.0:1)
-  AccelStepper m2_;  // Motor 2: Coaxial Elbow 16T -> 48T + 60T/90T belt (3.0*j1 + 4.5*j2)
+  StepDirStepper m1_;  // Motor 1: Shoulder 19T -> 60T (60/19 ≈ 3.158:1)
+  StepDirStepper m2_;  // Motor 2: Coaxial Elbow 19T -> 48T + 60T/90T belt (2.526*j1 + 3.789*j2)
   Servo        pen_;
   PollFn       pollFn_ = nullptr;
 
@@ -94,6 +140,17 @@ class Arm {
   uint16_t penSettleMs_     = Config::PEN_SETTLE_MS;
   float    drawSpeedMmS_    = Config::DRAW_SPEED_MM_S;
   float    travelSpeedDegS_ = Config::TRAVEL_SPEED_DEG_S;
+
+  float    motorStepsPerDeg_      = Config::MOTOR_STEPS_PER_DEG;
+  float    j1GearRatio_           = Config::J1_GEAR_RATIO;
+  float    j2GearRatio_           = Config::J2_GEAR_RATIO;
+  float    coaxialCoupling_       = Config::COAXIAL_COUPLING;
+  float    j1StepsPerDeg_         = Config::J1_STEPS_PER_DEG;
+  float    j2StepsPerDeg_         = Config::J2_STEPS_PER_DEG;
+  float    m2CoupledStepsPerJ1Deg_= Config::M2_COUPLED_STEPS_PER_J1_DEG;
+  float    j1HomeDeg_             = Config::J1_HOME_ANGLE_DEG;
+  float    j2HomeDeg_             = Config::J2_HOME_ANGLE_DEG;
+  bool     initialized_           = false;
 
   uint16_t progressDone_  = 0;
   uint16_t progressTotal_ = 0;

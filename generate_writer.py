@@ -11,11 +11,11 @@ Architecture Highlights (Zero Supports, Zero Short Closed-Loop Belts, Zero Glue!
   * Shoulder Hub, Coaxial Transfer Gear/Pulley, and Elbow Pulley each ride on a real
     6905 ball bearing for buttery-smooth, zero-play rotation!
 - 2x Gear-Driven Base Stages + ONLY ONE Long Belt:
-  * Shoulder Stage (4.0:1):    15T -> 60T m=1.5 mm 3D-printed involute spur gears
-  * Elbow Stage 1 (3.0:1):     16T -> 48T m=1.5 mm 3D-printed involute spur gears
-  * Elbow Stage 2 (1.5:1):     60T -> 90T GT2 single long belt (L1=325 mm -> exact 2GT-800
+  * Shoulder Stage (60/19 ≈ 3.16:1): 19T -> 60T m=1.5 mm 3D-printed involute spur gears
+  * Elbow Stage 1 (48/19 ≈ 2.53:1):  19T -> 48T m=1.5 mm 3D-printed involute spur gears
+  * Elbow Stage 2 (1.5:1):           60T -> 90T GT2 single long belt (L1=325 mm -> exact 2GT-800
     OR 1 strip of open-ended GT2 belt clamped with the included no-glue Belt_Coupler_Clip!)
-  * Total reductions: Shoulder = 4.0:1, Elbow = 4.5:1
+  * Total reductions: Shoulder = 60/19 (3.158:1), Elbow = 72/19 (3.789:1)
 - 3D-Printable Heavy-Duty M25/M20 Pivot Bolts, Washers, Spacers & Nuts (x2 sets):
   * Pivot_Bolt_M25xM20: prints HORIZONTALLY flat on its 18.8 mm flat-to-flat side
     (41-deg overhang, continuous longitudinal perimeters for steel-like stiffness!),
@@ -104,18 +104,23 @@ GEAR_PA_DEG = 20.0
 GEAR_H = 10.5                # Holds 9.0 mm 6905 bearing + 1.5 mm retention lip
 GEAR_BACKLASH_CD = 0.30      # Nominal FDM center-distance clearance (fine-tuned via ±3.5 mm motor slots!)
 
-Z_M1_GEAR = 15               # Motor 1 Pinion (Rp = 11.25 mm)
-Z_SH_GEAR = 60               # Shoulder Hub Gear (Rp = 45.00 mm) -> 4.0:1 reduction!
-Z_M2_GEAR = 16               # Motor 2 Pinion (Rp = 12.00 mm)
-Z_TR_GEAR = 48               # Coaxial Transfer Lower Gear (Rp = 36.00 mm) -> 3.0:1 reduction!
+Z_M1_GEAR = 19               # Motor 1 Pinion (Rp = 14.25 mm, drop-in +4T via ±3.5 mm slot)
+Z_SH_GEAR = 60               # Shoulder Hub Gear (Rp = 45.00 mm) -> 60/19 (3.158:1) reduction!
+Z_M2_GEAR = 19               # Motor 2 Pinion (Rp = 14.25 mm, drop-in +3T via ±3.5 mm slot)
+Z_TR_GEAR = 48               # Coaxial Transfer Lower Gear (Rp = 36.00 mm) -> 48/19 (2.526:1) reduction!
 
-RP_M1 = GEAR_MOD * Z_M1_GEAR / 2.0   # 11.25 mm
+RP_M1 = GEAR_MOD * Z_M1_GEAR / 2.0   # 14.25 mm
 RP_SH = GEAR_MOD * Z_SH_GEAR / 2.0   # 45.00 mm
-RP_M2 = GEAR_MOD * Z_M2_GEAR / 2.0   # 12.00 mm
+RP_M2 = GEAR_MOD * Z_M2_GEAR / 2.0   # 14.25 mm
 RP_TR = GEAR_MOD * Z_TR_GEAR / 2.0   # 36.00 mm
 
-C1 = RP_M1 + RP_SH + GEAR_BACKLASH_CD  # 56.55 mm
-C2 = RP_M2 + RP_TR + GEAR_BACKLASH_CD  # 48.30 mm
+# Nominal Base_Plate motor mount pedestal centers (unchanged for already-printed base & mounts!)
+C1_MOUNT = (GEAR_MOD * 15 / 2.0) + RP_SH + GEAR_BACKLASH_CD  # 56.55 mm
+C2_MOUNT = (GEAR_MOD * 16 / 2.0) + RP_TR + GEAR_BACKLASH_CD  # 48.30 mm
+
+# Meshed motor shaft centers (+3.00 mm / +2.25 mm outward inside the ±3.5 mm radial motor mount slots!)
+C1 = RP_M1 + RP_SH + GEAR_BACKLASH_CD  # 59.55 mm
+C2 = RP_M2 + RP_TR + GEAR_BACKLASH_CD  # 50.55 mm
 
 # Single Long GT2 Belt Parameters (Stage 3: Coaxial Transfer 60T -> Elbow 90T = 1.5:1 -> 4.5:1 total!)
 GT2_PITCH = 2.0
@@ -140,8 +145,10 @@ L2 = 310.0
 # Stationary NEMA 17 motor coordinates (+Y mounting zone, clear of -Y workspace & Bridge_Riser!)
 M1_ANG_DEG = 148.0
 M2_ANG_DEG = 32.0
-M1_POS = (C1 * math.cos(math.radians(M1_ANG_DEG)), C1 * math.sin(math.radians(M1_ANG_DEG)))  # (-47.96, +29.97)
-M2_POS = (C2 * math.cos(math.radians(M2_ANG_DEG)), C2 * math.sin(math.radians(M2_ANG_DEG)))  # (+40.96, +25.60)
+M1_MOUNT_POS = (C1_MOUNT * math.cos(math.radians(M1_ANG_DEG)), C1_MOUNT * math.sin(math.radians(M1_ANG_DEG)))  # (-47.96, +29.97)
+M2_MOUNT_POS = (C2_MOUNT * math.cos(math.radians(M2_ANG_DEG)), C2_MOUNT * math.sin(math.radians(M2_ANG_DEG)))  # (+40.96, +25.60)
+M1_POS = (C1 * math.cos(math.radians(M1_ANG_DEG)), C1 * math.sin(math.radians(M1_ANG_DEG)))  # (-50.50, +31.56)
+M2_POS = (C2 * math.cos(math.radians(M2_ANG_DEG)), C2 * math.sin(math.radians(M2_ANG_DEG)))  # (+42.87, +26.79)
 NEMA_SIZE = 42.3
 NEMA_BOLT = 31.0
 NEMA_PILOT = 22.4
@@ -636,7 +643,7 @@ def build_base_plate():
     base = base.fuse(rounded_rect_prism(52.0, -6.0, 16.0, 11.0, 2.0, 5.5, Z_BASE_TOP - 0.5))
 
     # Shallow 2.0 mm locating pockets + 45-deg chamfered bottom M3 counterbores for Motor1 & Motor2
-    for mpos, ang_deg in ((M1_POS, M1_ANG_DEG), (M2_POS, M2_ANG_DEG)):
+    for mpos, ang_deg in ((M1_MOUNT_POS, M1_ANG_DEG), (M2_MOUNT_POS, M2_ANG_DEG)):
         mx, my = mpos
         pock = _motor_u_walls(Z_BASE_TOP - POCKET_DEPTH, Z_BASE_TOP + 1.0, expand=POCKET_CLEAR)
         pock.rotate(Vector(0, 0, 0), Vector(0, 0, 1), ang_deg)
@@ -773,10 +780,10 @@ def build_base_top_bridge():
 
 
 def build_motor_gear_pinion(num_teeth, gear_h=GEAR_H):
-    """m=1.5 mm NEMA 17 spur gear pinion (15T for Shoulder, 16T for Elbow) with open-top M3 nut slot."""
+    """m=1.5 mm NEMA 17 spur gear pinion (19T for Shoulder, 19T for Elbow) with open-top M3 nut slot."""
     gear = make_involute_gear(num_teeth, GEAR_MOD, gear_h, GEAR_PA_DEG, tooth_thin=0.10)
     rf = GEAR_MOD * num_teeth / 2.0 - 1.25 * GEAR_MOD
-    collar_r = min(rf - 0.1, 9.0)  # Strictly inside root radius -> ZERO overhang!
+    collar_r = min(rf - 0.1, 10.0)  # Strictly inside root radius -> ZERO overhang!
     collar_h = 6.5
     collar = Part.makeCylinder(collar_r, collar_h + 0.2, Vector(0, 0, gear_h - 0.2))
     part = gear.fuse(collar)
@@ -1339,8 +1346,8 @@ def generate(output_path):
     src_m2_mount     = add_source_part(doc, g_src_print, "Motor2_Mount", build_motor_mount(Z_M2_DECK_BOT, Z_M2_DECK_TOP))
     src_riser        = add_source_part(doc, g_src_print, "Bridge_Riser", build_bridge_riser())
     src_bridge       = add_source_part(doc, g_src_print, "Base_Top_Bridge", build_base_top_bridge())
-    src_m1_pinion    = add_source_part(doc, g_src_print, "Motor1_Gear_15T", build_motor_gear_pinion(Z_M1_GEAR, GEAR_H))
-    src_m2_pinion    = add_source_part(doc, g_src_print, "Motor2_Gear_16T", build_motor_gear_pinion(Z_M2_GEAR, Z_TR_GEAR_TOP - Z_TR_GEAR_BOT))
+    src_m1_pinion    = add_source_part(doc, g_src_print, f"Motor1_Gear_{Z_M1_GEAR}T", build_motor_gear_pinion(Z_M1_GEAR, GEAR_H))
+    src_m2_pinion    = add_source_part(doc, g_src_print, f"Motor2_Gear_{Z_M2_GEAR}T", build_motor_gear_pinion(Z_M2_GEAR, Z_TR_GEAR_TOP - Z_TR_GEAR_BOT))
     src_shoulder     = add_source_part(doc, g_src_print, "Shoulder_Hub_60T_Gear", build_shoulder_hub_60t_gear())
     src_tr_gear      = add_source_part(doc, g_src_print, "Transfer_Gear_48T", build_transfer_gear_48t())
     src_tr_pulley    = add_source_part(doc, g_src_print, "Transfer_Pulley_60T", build_transfer_pulley_60t())
@@ -1458,12 +1465,12 @@ def generate(output_path):
     # Exact gear-meshed initial phasing angles (external gears reverse direction + half-tooth phase offset!)
     # At angle M1_ANG_DEG, Shoulder tooth phase -> phase M1 pinion so tooth lands cleanly inside Shoulder tooth gap!
     tr_ang_deg = 1.5 * POSE_THETA2_DEG + POSE_THETA1_DEG
-    # Compute exact zero-overlap tooth phasing for M1 (15T->60T) and M2 (16T->48T)
-    m1_ang_deg = M1_ANG_DEG + 180.0 - 4.0 * (POSE_THETA1_DEG - M1_ANG_DEG) + (180.0 / Z_M1_GEAR)
-    m2_ang_deg = M2_ANG_DEG + 180.0 - 3.0 * (tr_ang_deg - M2_ANG_DEG) + (180.0 / Z_M2_GEAR)
+    # Compute exact zero-overlap tooth phasing for M1 (19T->60T) and M2 (19T->48T)
+    m1_ang_deg = M1_ANG_DEG + 180.0 - (Z_SH_GEAR / Z_M1_GEAR) * (POSE_THETA1_DEG - M1_ANG_DEG) + (180.0 / Z_M1_GEAR)
+    m2_ang_deg = M2_ANG_DEG + 180.0 - (Z_TR_GEAR / Z_M2_GEAR) * (tr_ang_deg - M2_ANG_DEG) + (180.0 / Z_M2_GEAR)
 
-    pl_m1_mnt = Placement(Vector(M1_POS[0], M1_POS[1], 0.0), Rotation(Vector(0, 0, 1), M1_ANG_DEG))
-    pl_m2_mnt = Placement(Vector(M2_POS[0], M2_POS[1], 0.0), Rotation(Vector(0, 0, 1), M2_ANG_DEG))
+    pl_m1_mnt = Placement(Vector(M1_MOUNT_POS[0], M1_MOUNT_POS[1], 0.0), Rotation(Vector(0, 0, 1), M1_ANG_DEG))
+    pl_m2_mnt = Placement(Vector(M2_MOUNT_POS[0], M2_MOUNT_POS[1], 0.0), Rotation(Vector(0, 0, 1), M2_ANG_DEG))
     pl_sh     = Placement(Vector(0, 0, 0), Rotation(Vector(0, 0, 1), POSE_THETA1_DEG))
     el_pos    = Vector(L1 * math.cos(th1_rad), L1 * math.sin(th1_rad), 0.0)
     pl_elb    = Placement(el_pos, Rotation(Vector(0, 0, 1), POSE_THETA1_DEG))
@@ -1477,9 +1484,9 @@ def generate(output_path):
     lk_m2_mount   = add_link("Motor2_Mount_Link", src_m2_mount, pl_m2_mnt)
     lk_riser      = add_link("Bridge_Riser_Link", src_riser, Placement())
     lk_bridge     = add_link("Base_Top_Bridge_Link", src_bridge, Placement())
-    lk_m1_pin     = add_link("Motor1_Gear_15T_Link", src_m1_pinion,
+    lk_m1_pin     = add_link(f"Motor1_Gear_{Z_M1_GEAR}T_Link", src_m1_pinion,
                              Placement(Vector(M1_POS[0], M1_POS[1], Z_SH_BOT), Rotation(Vector(0, 0, 1), m1_ang_deg)))
-    lk_m2_pin     = add_link("Motor2_Gear_16T_Link", src_m2_pinion,
+    lk_m2_pin     = add_link(f"Motor2_Gear_{Z_M2_GEAR}T_Link", src_m2_pinion,
                              Placement(Vector(M2_POS[0], M2_POS[1], Z_TR_GEAR_BOT), Rotation(Vector(0, 0, 1), m2_ang_deg)))
 
     # Coaxial Shoulder Stack (with 2x 6905 bearings + spacer!)
@@ -1616,12 +1623,12 @@ def generate(output_path):
     make_joint("Rev_Coaxial_Transfer", "Revolute", lk_base, I, lk_tr_gear, I)
     make_joint("Fixed_Transfer_Pulley_To_Gear", "Fixed", lk_tr_gear, I, lk_tr_pulley, I)
 
-    # Spur Gear Drives: Stage 1 (15T->60T, 4.0:1) & Stage 2 (16T->48T, 3.0:1)
-    j_gear1 = make_joint("Gear_Drive_Shoulder_4to1", "Gears", lk_m1_pin, I, lk_shoulder, I)
+    # Spur Gear Drives: Stage 1 (19T->60T, 60/19) & Stage 2 (19T->48T, 48/19)
+    j_gear1 = make_joint("Gear_Drive_Shoulder_60to19", "Gears", lk_m1_pin, I, lk_shoulder, I)
     j_gear1.Distance = RP_M1
     j_gear1.Distance2 = RP_SH
 
-    j_gear2 = make_joint("Gear_Drive_ElbowStage1_3to1", "Gears", lk_m2_pin, I, lk_tr_gear, I)
+    j_gear2 = make_joint("Gear_Drive_ElbowStage1_48to19", "Gears", lk_m2_pin, I, lk_tr_gear, I)
     j_gear2.Distance = RP_M2
     j_gear2.Distance2 = RP_TR
 
@@ -1722,6 +1729,19 @@ def generate(output_path):
         doc.saveAs(tmp_path)
         shutil.copy2(tmp_path, output_path)
     print(f"\nSaved native FreeCAD Assembly to: {output_path}")
+    stl_dir = os.path.join(os.path.dirname(os.path.abspath(output_path)), "stl")
+    os.makedirs(stl_dir, exist_ok=True)
+    for pin_obj in (src_m1_pinion, src_m2_pinion):
+        stl_path = os.path.join(stl_dir, f"{pin_obj.Name}.stl")
+        try:
+            import MeshPart
+            m = MeshPart.meshFromShape(
+                Shape=pin_obj.Shape, LinearDeflection=0.02, AngularDeflection=0.1, Relative=False
+            )
+            m.write(stl_path)
+        except Exception:
+            pin_obj.Shape.exportStl(stl_path)
+        print(f"Exported print-ready STL: {stl_path}")
     print(f"Printable source parts: {len(g_src_print.Group)} | Hardware source parts: {len(g_src_hw.Group)} | "
           f"Print bed items: {len(g_print_bed.Group)} | "
           f"Assembly links: {len([o for o in asm.Group if o.TypeId == 'App::Link'])} | "
@@ -1814,7 +1834,7 @@ def generate(output_path):
 
 
 if __name__ in ("__main__", "generate_writer"):
-    out = "/home/lemon/freecadprojects/Writer.FCStd"
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cad", "Writer.FCStd")
     for arg in sys.argv[1:]:
         if arg.endswith(".FCStd"):
             out = arg

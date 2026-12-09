@@ -1,0 +1,358 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 980" width="1440" height="980" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; }
+      .grid { stroke: #161d27; stroke-width: 1; }
+      .panel { fill: #141b24; stroke: #2b384a; stroke-width: 1.5; rx: 10; }
+      .chip { fill: #1c2633; stroke: #4b617d; stroke-width: 2; rx: 8; }
+      .drv8825 { fill: #21172f; stroke: #a371f7; stroke-width: 2; rx: 8; }
+      .motor { fill: #1c212c; stroke: #58a6ff; stroke-width: 2; rx: 10; }
+      .psu { fill: #2a1719; stroke: #f85149; stroke-width: 2; rx: 8; }
+      .periph { fill: #1e1d2b; stroke: #a371f7; stroke-width: 1.8; rx: 8; }
+      .title { fill: #f0f6fc; font-size: 22px; font-weight: 700; font-family: system-ui, -apple-system, sans-serif; }
+      .subtitle { fill: #8b949e; font-size: 13px; font-family: system-ui, -apple-system, sans-serif; }
+      .hdr { fill: #e6edf3; font-size: 14px; font-weight: 700; font-family: system-ui, -apple-system, sans-serif; }
+      .subhdr { fill: #8b949e; font-size: 11px; font-family: system-ui, -apple-system, sans-serif; }
+      .pin { fill: #c9d1d9; font-size: 11px; }
+      .pin-dim { fill: #586475; font-size: 10.5px; }
+      .pin-hi { fill: #ffffff; font-size: 11px; font-weight: 700; }
+      .lbl { font-size: 11px; font-weight: 700; }
+      .note { fill: #c9d1d9; font-size: 11.5px; font-family: system-ui, -apple-system, sans-serif; }
+      .warn { fill: #ffb86c; font-size: 11.5px; font-weight: 700; font-family: system-ui, -apple-system, sans-serif; }
+      .wire { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+      .w-vmot { stroke: #f85149; stroke-width: 3.2; }
+      .w-3v3  { stroke: #ff7b72; }
+      .w-5v   { stroke: #ffa657; }
+      .w-gnd  { stroke: #6e7681; stroke-width: 2.6; }
+      .w-en   { stroke: #bc8cff; }
+      .w-m1s  { stroke: #39c5cf; }
+      .w-m1d  { stroke: #56d364; }
+      .w-m2s  { stroke: #f0883e; }
+      .w-m2d  { stroke: #e3b341; }
+      .w-srv  { stroke: #db61a2; }
+      .w-sw1  { stroke: #79c0ff; }
+      .w-sw2  { stroke: #a5d6ff; }
+      .w-coilA { stroke: #58a6ff; stroke-width: 2.6; }
+      .w-coilB { stroke: #3fb950; stroke-width: 2.6; }
+      .pad { stroke: #0d1117; stroke-width: 1.2; }
+    </style>
+  </defs>
+
+  <!-- Background & subtle engineering grid -->
+  <rect class="bg" width="1440" height="980"/>
+  <g class="grid">
+    <path d="M0 80 H1440 M0 160 H1440 M0 240 H1440 M0 320 H1440 M0 400 H1440 M0 480 H1440 M0 560 H1440 M0 640 H1440 M0 720 H1440 M0 800 H1440 M0 880 H1440"/>
+    <path d="M120 0 V980 M240 0 V980 M360 0 V980 M480 0 V980 M600 0 V980 M720 0 V980 M840 0 V980 M960 0 V980 M1080 0 V980 M1200 0 V980 M1320 0 V980"/>
+  </g>
+
+  <!-- Header Banner -->
+  <rect x="24" y="18" width="1392" height="64" rx="10" fill="#141b24" stroke="#2b384a" stroke-width="1.5"/>
+  <text x="46" y="47" class="title">PenWriter SCARA — Full Wiring Schematic (ESP32-DEV 30-Pin + Dual DRV8825)</text>
+  <text x="46" y="68" class="subtitle">Firmware: src/config.h  |  19T → 60T Shoulder (3.158:1)  &amp;  19T → 48T + 60T/90T Belt Elbow (3.789:1)  |  1/16 Microstepping (M2→3V3)  |  12–24V Supply</text>
+  <rect x="1192" y="32" width="204" height="36" rx="7" fill="#21172f" stroke="#a371f7" stroke-width="1.2"/>
+  <text x="1294" y="48" text-anchor="middle" fill="#d2a8ff" font-size="11" font-weight="700">Vref Start: 0.45 V (0.9 A)</text>
+  <text x="1294" y="62" text-anchor="middle" fill="#8b949e" font-size="9.8">VMOT ON + Motors UNPLUGGED</text>
+
+  <!-- ====================================================================== -->
+  <!-- COMPONENT 1: ESP32-DEV (30-Pin)                                         -->
+  <!-- ====================================================================== -->
+  <g id="esp32">
+    <rect x="82" y="116" width="210" height="476" class="chip"/>
+    <!-- Antenna shield -->
+    <rect x="118" y="124" width="138" height="44" rx="4" fill="#263242" stroke="#5a6e87" stroke-width="1.2"/>
+    <text x="187" y="144" text-anchor="middle" class="hdr" font-size="12">ESP-WROOM-32</text>
+    <text x="187" y="159" text-anchor="middle" class="subhdr">30-Pin ESP32-DEV</text>
+    <!-- USB port -->
+    <rect x="155" y="572" width="64" height="24" rx="3" fill="#303c4d" stroke="#8b949e" stroke-width="1.4"/>
+    <text x="187" y="588" text-anchor="middle" fill="#c9d1d9" font-size="10" font-weight="700">USB</text>
+
+    <!-- Left 15 pins (y = 190 + i*25) -->
+    <g>
+      <circle cx="94" cy="190" r="4.5" fill="#444c56" class="pad"/><text x="106" y="194" class="pin-dim">EN</text>
+      <circle cx="94" cy="215" r="4.5" fill="#444c56" class="pad"/><text x="106" y="219" class="pin-dim">VP (36)</text>
+      <circle cx="94" cy="240" r="4.5" fill="#444c56" class="pad"/><text x="106" y="244" class="pin-dim">VN (39)</text>
+      <circle cx="94" cy="265" r="4.5" fill="#444c56" class="pad"/><text x="106" y="269" class="pin-dim">D34</text>
+      <circle cx="94" cy="290" r="4.5" fill="#444c56" class="pad"/><text x="106" y="294" class="pin-dim">D35</text>
+      <circle cx="94" cy="315" r="4.5" fill="#444c56" class="pad"/><text x="106" y="319" class="pin-dim">D32</text>
+      <circle cx="94" cy="340" r="4.5" fill="#444c56" class="pad"/><text x="106" y="344" class="pin-dim">D33</text>
+      <circle cx="94" cy="365" r="4.5" fill="#444c56" class="pad"/><text x="106" y="369" class="pin-dim">D25</text>
+      <circle cx="94" cy="390" r="4.5" fill="#444c56" class="pad"/><text x="106" y="394" class="pin-dim">D26</text>
+      <circle cx="94" cy="415" r="4.5" fill="#444c56" class="pad"/><text x="106" y="419" class="pin-dim">D27</text>
+      <circle cx="94" cy="440" r="4.5" fill="#444c56" class="pad"/><text x="106" y="444" class="pin-dim">D14</text>
+      <circle cx="94" cy="465" r="4.5" fill="#444c56" class="pad"/><text x="106" y="469" class="pin-dim">D12</text>
+      <circle cx="94" cy="490" r="5.5" fill="#bc8cff" class="pad"/><text x="106" y="494" class="pin-hi" fill="#bc8cff">D13 (EN)</text>
+      <circle cx="94" cy="515" r="5.5" fill="#6e7681" class="pad"/><text x="106" y="519" class="pin-hi">GND</text>
+      <circle cx="94" cy="540" r="4.5" fill="#444c56" class="pad"/><text x="106" y="544" class="pin-dim">VIN (5V)</text>
+    </g>
+
+    <!-- Right 15 pins (y = 190 + i*25) -->
+    <g text-anchor="end">
+      <circle cx="280" cy="190" r="5.5" fill="#e3b341" class="pad"/><text x="268" y="194" class="pin-hi" fill="#e3b341">D23 (M2 DIR)</text>
+      <circle cx="280" cy="215" r="5.5" fill="#f0883e" class="pad"/><text x="268" y="219" class="pin-hi" fill="#f0883e">D22 (M2 STP)</text>
+      <circle cx="280" cy="240" r="4.5" fill="#444c56" class="pad"/><text x="268" y="244" class="pin-dim">TX0</text>
+      <circle cx="280" cy="265" r="4.5" fill="#444c56" class="pad"/><text x="268" y="269" class="pin-dim">RX0</text>
+      <circle cx="280" cy="290" r="5.5" fill="#56d364" class="pad"/><text x="268" y="294" class="pin-hi" fill="#56d364">D21 (M1 DIR)</text>
+      <circle cx="280" cy="315" r="5.5" fill="#39c5cf" class="pad"/><text x="268" y="319" class="pin-hi" fill="#39c5cf">D19 (M1 STP)</text>
+      <circle cx="280" cy="340" r="5.5" fill="#db61a2" class="pad"/><text x="268" y="344" class="pin-hi" fill="#db61a2">D18 (SERVO)</text>
+      <circle cx="280" cy="365" r="4.5" fill="#444c56" class="pad"/><text x="268" y="369" class="pin-dim">D5</text>
+      <circle cx="280" cy="390" r="5.5" fill="#a5d6ff" class="pad"/><text x="268" y="394" class="pin-hi" fill="#a5d6ff">TX2 / 17 (SW2)</text>
+      <circle cx="280" cy="415" r="5.5" fill="#79c0ff" class="pad"/><text x="268" y="419" class="pin-hi" fill="#79c0ff">RX2 / 16 (SW1)</text>
+      <circle cx="280" cy="440" r="4.5" fill="#444c56" class="pad"/><text x="268" y="444" class="pin-dim">D4</text>
+      <circle cx="280" cy="465" r="4.5" fill="#444c56" class="pad"/><text x="268" y="469" class="pin-dim">D2</text>
+      <circle cx="280" cy="490" r="4.5" fill="#444c56" class="pad"/><text x="268" y="494" class="pin-dim">D15</text>
+      <circle cx="280" cy="515" r="5.5" fill="#6e7681" class="pad"/><text x="268" y="519" class="pin-hi">GND</text>
+      <circle cx="280" cy="540" r="5.5" fill="#ff7b72" class="pad"/><text x="268" y="544" class="pin-hi" fill="#ff7b72">3V3</text>
+    </g>
+  </g>
+
+  <!-- ====================================================================== -->
+  <!-- COMPONENT 2: DRIVER 1 — DRV8825 (SHOULDER M1)                           -->
+  <!-- ====================================================================== -->
+  <g id="drv1">
+    <rect x="610" y="116" width="180" height="278" class="drv8825"/>
+    <text x="700" y="138" text-anchor="middle" class="hdr">Driver 1: DRV8825</text>
+    <text x="700" y="153" text-anchor="middle" class="subhdr">Shoulder (M1 • 19T→60T)</text>
+    <!-- Trimpot at TOP (EN/VMOT end on DRV8825) & IC -->
+    <circle cx="700" cy="196" r="14" fill="#21262d" stroke="#d29922" stroke-width="1.5"/>
+    <path d="M694 196 H706 M700 190 V202" stroke="#d29922" stroke-width="1.5"/>
+    <text x="700" y="222" text-anchor="middle" fill="#d29922" font-size="9">Vref ~0.45V</text>
+    <rect x="673" y="252" width="54" height="58" rx="4" fill="#0d1117" stroke="#a371f7" stroke-width="1.2"/>
+    <text x="700" y="284" text-anchor="middle" fill="#c9d1d9" font-size="9">DRV8825</text>
+
+    <!-- Left 8 pins (y = 180 + i*26) -->
+    <circle cx="622" cy="180" r="5" fill="#bc8cff" class="pad"/><text x="633" y="184" class="pin-hi">EN</text>
+    <circle cx="622" cy="206" r="4.5" fill="#444c56" class="pad"/><text x="633" y="210" class="pin-dim">M0 (open)</text>
+    <circle cx="622" cy="232" r="4.5" fill="#444c56" class="pad"/><text x="633" y="236" class="pin-dim">M1 (open)</text>
+    <circle cx="622" cy="258" r="5" fill="#ff7b72" class="pad"/><text x="633" y="262" class="pin-hi" fill="#ff7b72">M2</text>
+    <circle cx="622" cy="284" r="5" fill="#ff7b72" class="pad"/><text x="633" y="288" class="pin-hi" fill="#ff7b72">RST</text>
+    <circle cx="622" cy="310" r="5" fill="#ff7b72" class="pad"/><text x="633" y="314" class="pin-hi" fill="#ff7b72">SLP</text>
+    <circle cx="622" cy="336" r="5" fill="#39c5cf" class="pad"/><text x="633" y="340" class="pin-hi" fill="#39c5cf">STEP</text>
+    <circle cx="622" cy="362" r="5" fill="#56d364" class="pad"/><text x="633" y="366" class="pin-hi" fill="#56d364">DIR</text>
+
+    <!-- Right 8 pins (y = 180 + i*26) -->
+    <g text-anchor="end">
+      <circle cx="778" cy="180" r="5" fill="#f85149" class="pad"/><text x="767" y="184" class="pin-hi" fill="#f85149">VMOT</text>
+      <circle cx="778" cy="206" r="5" fill="#6e7681" class="pad"/><text x="767" y="210" class="pin-hi">GND</text>
+      <circle cx="778" cy="232" r="5" fill="#3fb950" class="pad"/><text x="767" y="236" class="pin">B2</text>
+      <circle cx="778" cy="258" r="5" fill="#3fb950" class="pad"/><text x="767" y="262" class="pin">B1</text>
+      <circle cx="778" cy="284" r="5" fill="#58a6ff" class="pad"/><text x="767" y="288" class="pin">A1</text>
+      <circle cx="778" cy="310" r="5" fill="#58a6ff" class="pad"/><text x="767" y="314" class="pin">A2</text>
+      <circle cx="778" cy="336" r="4.5" fill="#444c56" class="pad"/><text x="767" y="340" class="pin-dim">FAULT (NC)</text>
+      <circle cx="778" cy="362" r="5" fill="#6e7681" class="pad"/><text x="767" y="366" class="pin-hi">GND</text>
+    </g>
+    <text x="792" y="340" fill="#ffb86c" font-size="9.5" font-weight="700">← LEAVE OPEN!</text>
+  </g>
+
+  <!-- 100uF Cap for Driver 1 -->
+  <g id="cap1">
+    <rect x="822" y="168" width="56" height="50" rx="6" fill="#161b22" stroke="#f85149" stroke-width="1.3" stroke-dasharray="4 2"/>
+    <text x="850" y="185" text-anchor="middle" fill="#f85149" font-size="10" font-weight="700">100µF</text>
+    <text x="850" y="198" text-anchor="middle" fill="#ffb86c" font-size="9.5">≥35V</text>
+    <text x="850" y="211" text-anchor="middle" fill="#8b949e" font-size="8.5">+ to VMOT</text>
+  </g>
+
+  <!-- ====================================================================== -->
+  <!-- COMPONENT 3: DRIVER 2 — DRV8825 (ELBOW M2)                              -->
+  <!-- ====================================================================== -->
+  <g id="drv2">
+    <rect x="610" y="454" width="180" height="278" class="drv8825"/>
+    <text x="700" y="476" text-anchor="middle" class="hdr">Driver 2: DRV8825</text>
+    <text x="700" y="491" text-anchor="middle" class="subhdr">Elbow (M2 • 19T→48T)</text>
+    <!-- Trimpot at TOP (EN/VMOT end on DRV8825) & IC -->
+    <circle cx="700" cy="534" r="14" fill="#21262d" stroke="#d29922" stroke-width="1.5"/>
+    <path d="M694 534 H706 M700 528 V540" stroke="#d29922" stroke-width="1.5"/>
+    <text x="700" y="560" text-anchor="middle" fill="#d29922" font-size="9">Vref ~0.45V</text>
+    <rect x="673" y="590" width="54" height="58" rx="4" fill="#0d1117" stroke="#a371f7" stroke-width="1.2"/>
+    <text x="700" y="622" text-anchor="middle" fill="#c9d1d9" font-size="9">DRV8825</text>
+
+    <!-- Left 8 pins (y = 518 + i*26) -->
+    <circle cx="622" cy="518" r="5" fill="#bc8cff" class="pad"/><text x="633" y="522" class="pin-hi">EN</text>
+    <circle cx="622" cy="544" r="4.5" fill="#444c56" class="pad"/><text x="633" y="548" class="pin-dim">M0 (open)</text>
+    <circle cx="622" cy="570" r="4.5" fill="#444c56" class="pad"/><text x="633" y="574" class="pin-dim">M1 (open)</text>
+    <circle cx="622" cy="596" r="5" fill="#ff7b72" class="pad"/><text x="633" y="600" class="pin-hi" fill="#ff7b72">M2</text>
+    <circle cx="622" cy="622" r="5" fill="#ff7b72" class="pad"/><text x="633" y="626" class="pin-hi" fill="#ff7b72">RST</text>
+    <circle cx="622" cy="648" r="5" fill="#ff7b72" class="pad"/><text x="633" y="652" class="pin-hi" fill="#ff7b72">SLP</text>
+    <circle cx="622" cy="674" r="5" fill="#f0883e" class="pad"/><text x="633" y="678" class="pin-hi" fill="#f0883e">STEP</text>
+    <circle cx="622" cy="700" r="5" fill="#e3b341" class="pad"/><text x="633" y="704" class="pin-hi" fill="#e3b341">DIR</text>
+
+    <!-- Right 8 pins (y = 518 + i*26) -->
+    <g text-anchor="end">
+      <circle cx="778" cy="518" r="5" fill="#f85149" class="pad"/><text x="767" y="522" class="pin-hi" fill="#f85149">VMOT</text>
+      <circle cx="778" cy="544" r="5" fill="#6e7681" class="pad"/><text x="767" y="548" class="pin-hi">GND</text>
+      <circle cx="778" cy="570" r="5" fill="#3fb950" class="pad"/><text x="767" y="574" class="pin">B2</text>
+      <circle cx="778" cy="596" r="5" fill="#3fb950" class="pad"/><text x="767" y="600" class="pin">B1</text>
+      <circle cx="778" cy="622" r="5" fill="#58a6ff" class="pad"/><text x="767" y="626" class="pin">A1</text>
+      <circle cx="778" cy="648" r="5" fill="#58a6ff" class="pad"/><text x="767" y="652" class="pin">A2</text>
+      <circle cx="778" cy="674" r="4.5" fill="#444c56" class="pad"/><text x="767" y="678" class="pin-dim">FAULT (NC)</text>
+      <circle cx="778" cy="700" r="5" fill="#6e7681" class="pad"/><text x="767" y="704" class="pin-hi">GND</text>
+    </g>
+    <text x="792" y="678" fill="#ffb86c" font-size="9.5" font-weight="700">← LEAVE OPEN!</text>
+  </g>
+
+  <!-- 100uF Cap for Driver 2 -->
+  <g id="cap2">
+    <rect x="822" y="506" width="56" height="50" rx="6" fill="#161b22" stroke="#f85149" stroke-width="1.3" stroke-dasharray="4 2"/>
+    <text x="850" y="523" text-anchor="middle" fill="#f85149" font-size="10" font-weight="700">100µF</text>
+    <text x="850" y="536" text-anchor="middle" fill="#ffb86c" font-size="9.5">≥35V</text>
+    <text x="850" y="549" text-anchor="middle" fill="#8b949e" font-size="8.5">+ to VMOT</text>
+  </g>
+
+  <!-- ====================================================================== -->
+  <!-- COMPONENT 4: 12V-24V POWER SUPPLY & NEMA 17 MOTORS                      -->
+  <!-- ====================================================================== -->
+  <g id="psu">
+    <rect x="1160" y="116" width="240" height="104" class="psu"/>
+    <text x="1280" y="142" text-anchor="middle" class="hdr" fill="#ff7b72">Motor PSU (12V–24V DC)</text>
+    <text x="1280" y="158" text-anchor="middle" class="subhdr">≥ 2–3 A  |  Tie (−) to ESP32 GND</text>
+    <circle cx="1174" cy="180" r="6" fill="#f85149" class="pad"/><text x="1188" y="184" class="pin-hi" fill="#f85149">+V (12–24V)</text>
+    <circle cx="1174" cy="206" r="6" fill="#6e7681" class="pad"/><text x="1188" y="210" class="pin-hi">GND (−)</text>
+  </g>
+
+  <!-- NEMA 17 #1 -->
+  <g id="motor1">
+    <rect x="1160" y="244" width="240" height="148" class="motor"/>
+    <text x="1280" y="268" text-anchor="middle" class="hdr">NEMA 17 — Shoulder (M1)</text>
+    <text x="1280" y="284" text-anchor="middle" class="subhdr">19T Pinion → 60T Hub Gear</text>
+    <circle cx="1174" cy="306" r="5" fill="#3fb950" class="pad"/><text x="1188" y="310" class="pin">Coil B (B2)</text>
+    <circle cx="1174" cy="328" r="5" fill="#3fb950" class="pad"/><text x="1188" y="332" class="pin">Coil B (B1)</text>
+    <circle cx="1174" cy="350" r="5" fill="#58a6ff" class="pad"/><text x="1188" y="354" class="pin">Coil A (A1)</text>
+    <circle cx="1174" cy="372" r="5" fill="#58a6ff" class="pad"/><text x="1188" y="376" class="pin">Coil A (A2)</text>
+    <circle cx="1340" cy="336" r="32" fill="#141b24" stroke="#58a6ff" stroke-width="1.5"/>
+    <circle cx="1340" cy="336" r="8" fill="#58a6ff"/>
+    <text x="1340" y="357" text-anchor="middle" fill="#8b949e" font-size="9">M1</text>
+  </g>
+
+  <!-- NEMA 17 #2 -->
+  <g id="motor2">
+    <rect x="1160" y="540" width="240" height="148" class="motor"/>
+    <text x="1280" y="564" text-anchor="middle" class="hdr">NEMA 17 — Elbow (M2)</text>
+    <text x="1280" y="580" text-anchor="middle" class="subhdr">19T Pinion → 48T Transfer Gear</text>
+    <circle cx="1174" cy="602" r="5" fill="#3fb950" class="pad"/><text x="1188" y="606" class="pin">Coil B (B2)</text>
+    <circle cx="1174" cy="624" r="5" fill="#3fb950" class="pad"/><text x="1188" y="628" class="pin">Coil B (B1)</text>
+    <circle cx="1174" cy="646" r="5" fill="#58a6ff" class="pad"/><text x="1188" y="650" class="pin">Coil A (A1)</text>
+    <circle cx="1174" cy="668" r="5" fill="#58a6ff" class="pad"/><text x="1188" y="672" class="pin">Coil A (A2)</text>
+    <circle cx="1340" cy="632" r="32" fill="#141b24" stroke="#f0883e" stroke-width="1.5"/>
+    <circle cx="1340" cy="632" r="8" fill="#f0883e"/>
+    <text x="1340" y="653" text-anchor="middle" fill="#8b949e" font-size="9">M2</text>
+  </g>
+
+  <!-- ====================================================================== -->
+  <!-- COMPONENT 5: PERIPHERALS (SG90 SERVO & KW10-Z1P ENDSTOPS)               -->
+  <!-- ====================================================================== -->
+  <g id="servo">
+    <rect x="44" y="636" width="268" height="100" class="periph"/>
+    <text x="178" y="658" text-anchor="middle" class="hdr">SG90 Pen Servo</text>
+    <text x="178" y="672" text-anchor="middle" class="subhdr">Power from External 5V (NOT 3V3!)</text>
+    <circle cx="298" cy="688" r="5" fill="#db61a2" class="pad"/><text x="286" y="692" text-anchor="end" class="pin-hi" fill="#db61a2">Orange — Signal (D18)</text>
+    <circle cx="298" cy="708" r="5" fill="#ffa657" class="pad"/><text x="286" y="712" text-anchor="end" class="pin" fill="#ffa657">Red — External 5V (+)</text>
+    <circle cx="298" cy="726" r="5" fill="#6e7681" class="pad"/><text x="286" y="730" text-anchor="end" class="pin">Brown — Common GND</text>
+  </g>
+
+  <g id="endstops">
+    <rect x="348" y="636" width="224" height="100" class="periph"/>
+    <text x="460" y="658" text-anchor="middle" class="hdr">KW10-Z1P Endstops</text>
+    <text x="460" y="672" text-anchor="middle" class="subhdr">NC default (ENDSTOP_ACTIVE_LOW=false)</text>
+    <circle cx="362" cy="692" r="5" fill="#79c0ff" class="pad"/><text x="374" y="696" class="pin">SW1 Shoulder → RX2 (16) + GND</text>
+    <circle cx="362" cy="716" r="5" fill="#a5d6ff" class="pad"/><text x="374" y="720" class="pin">SW2 Elbow    → TX2 (17) + GND</text>
+  </g>
+
+  <!-- ====================================================================== -->
+  <!-- WIRES: LOGIC SIGNALS (ESP32 ↔ DRV8825s & PERIPHERALS)                  -->
+  <!-- ====================================================================== -->
+  <!-- Shared EN (D13 -> Drv1 EN & Drv2 EN) -->
+  <path class="wire w-en" d="M 88 490 H 46 V 102 H 556 V 180 H 617"/>
+  <path class="wire w-en" d="M 556 180 V 518 H 617"/>
+  <circle cx="556" cy="180" r="4" fill="#bc8cff"/>
+
+  <!-- M2 DIR (D23 -> Drv2 DIR) -->
+  <path class="wire w-m2d" d="M 285 190 H 472 V 700 H 617"/>
+  <!-- M2 STEP (D22 -> Drv2 STEP) -->
+  <path class="wire w-m2s" d="M 285 215 H 492 V 674 H 617"/>
+
+  <!-- M1 DIR (D21 -> Drv1 DIR) -->
+  <path class="wire w-m1d" d="M 285 290 H 512 V 362 H 617"/>
+  <!-- M1 STEP (D19 -> Drv1 STEP) -->
+  <path class="wire w-m1s" d="M 285 315 H 532 V 336 H 617"/>
+
+  <!-- SG90 Servo Signal (D18 -> Servo Orange) -->
+  <path class="wire w-srv" d="M 285 340 H 324 V 688 H 303"/>
+
+  <!-- Endstops (TX2/17 -> SW2, RX2/16 -> SW1) -->
+  <path class="wire w-sw2" d="M 285 390 H 336 V 716 H 357"/>
+  <path class="wire w-sw1" d="M 285 415 H 348 V 692 H 357"/>
+
+  <!-- 3.3V Logic Bus (ESP32 3V3 -> Drv1 & Drv2 M2, RST, SLP ONLY! FAULT left open!) -->
+  <path class="wire w-3v3" d="M 285 540 H 578 V 258 H 617"/>
+  <path class="wire w-3v3" d="M 578 284 H 617 M 578 310 H 617"/>
+  <path class="wire w-3v3" d="M 578 540 V 648 H 617 M 578 596 H 617 M 578 622 H 617"/>
+  <g fill="#ff7b72">
+    <circle cx="578" cy="284" r="3.5"/><circle cx="578" cy="310" r="3.5"/>
+    <circle cx="578" cy="540" r="3.5"/>
+    <circle cx="578" cy="596" r="3.5"/><circle cx="578" cy="622" r="3.5"/>
+  </g>
+  <text x="582" y="424" fill="#ff7b72" font-size="10" font-weight="700">3.3V → M2, RST, SLP ONLY (M0, M1, FAULT open)</text>
+
+  <!-- Common GND Bus (PSU GND <-> Drv1 & Drv2 Motor GND + Logic GND <-> ESP32 GND <-> Servo/Endstops) -->
+  <path class="wire w-gnd" d="M 1168 206 H 783"/>
+  <path class="wire w-gnd" d="M 910 206 V 544 H 783"/>
+  <path class="wire w-gnd" d="M 910 362 H 783"/>
+  <path class="wire w-gnd" d="M 910 544 V 700 H 783"/>
+  <path class="wire w-gnd" d="M 910 700 V 766 H 316 V 515 H 285"/>
+  <path class="wire w-gnd" d="M 316 726 H 303"/>
+  <g fill="#6e7681">
+    <circle cx="910" cy="206" r="4"/><circle cx="910" cy="362" r="4"/><circle cx="910" cy="544" r="4"/><circle cx="910" cy="700" r="4"/><circle cx="316" cy="726" r="4"/>
+  </g>
+  <text x="920" y="762" fill="#8b949e" font-size="10.5" font-weight="700">COMMON GND RAIL (Connect BOTH GND pins on each DRV8825 + ESP32 GND + PSU −)</text>
+
+  <!-- VMOT 12V-24V Bus (PSU +V -> Drv1 VMOT & Drv2 VMOT) -->
+  <path class="wire w-vmot" d="M 1168 180 H 783"/>
+  <path class="wire w-vmot" d="M 932 180 V 518 H 783"/>
+  <circle cx="932" cy="180" r="4.5" fill="#f85149"/>
+  <text x="944" y="172" fill="#f85149" font-size="11" font-weight="700">12–24V VMOT BUS</text>
+
+  <!-- Motor 1 Coils (Drv1 B2/B1/A1/A2 -> NEMA 17 M1) -->
+  <path class="wire w-coilB" d="M 783 232 H 1040 V 306 H 1169"/>
+  <path class="wire w-coilB" d="M 783 258 H 1024 V 328 H 1169"/>
+  <path class="wire w-coilA" d="M 783 284 H 1008 V 350 H 1169"/>
+  <path class="wire w-coilA" d="M 783 310 H 992  V 372 H 1169"/>
+
+  <!-- Motor 2 Coils (Drv2 B2/B1/A1/A2 -> NEMA 17 M2) -->
+  <path class="wire w-coilB" d="M 783 570 H 1040 V 602 H 1169"/>
+  <path class="wire w-coilB" d="M 783 596 H 1024 V 624 H 1169"/>
+  <path class="wire w-coilA" d="M 783 622 H 1008 V 646 H 1169"/>
+  <path class="wire w-coilA" d="M 783 648 H 992  V 668 H 1169"/>
+
+  <!-- ====================================================================== -->
+  <!-- BOTTOM REFERENCE & SAFETY PANEL                                         -->
+  <!-- ====================================================================== -->
+  <rect x="24" y="790" width="1392" height="170" class="panel"/>
+
+  <!-- Column 1: DRV8825 Vref & Setup -->
+  <text x="46" y="818" class="hdr" fill="#d2a8ff">DRV8825 Setup &amp; Vref Guide</text>
+  <text x="46" y="838" class="note">• Formula: <tspan fill="#ffb86c" font-weight="700">I_max = Vref × 2</tspan> (0.10 Ω sense) → Start at <tspan fill="#ffb86c" font-weight="700">0.45 V</tspan> (0.9 A).</text>
+  <text x="46" y="857" class="note">• Set Vref with <tspan fill="#39c5cf" font-weight="700">VMOT ON &amp; motors UNPLUGGED</tspan> (no VDD pin on DRV8825).</text>
+  <text x="46" y="876" class="note">• 1/16 microstepping: tie <tspan fill="#e6edf3" font-weight="700">M2, RST, SLP → 3V3</tspan> (leave M0, M1 open).</text>
+  <text x="46" y="895" class="note">• Optional 1/32: tie M0+M1+M2+RST+SLP → 3V3 &amp; pick 32 in Web UI.</text>
+  <text x="46" y="914" class="note">• Firmware enforces 2 µs DIR setup + 5 µs STEP pulse for DRV8825.</text>
+  <text x="46" y="933" class="note">• Flip M1/M2 DIR, microsteps &amp; geometry live in Web UI Settings!</text>
+
+  <!-- Column 2: Critical Safety Rules -->
+  <line x1="510" y1="806" x2="510" y2="944" stroke="#2b384a" stroke-width="1.2"/>
+  <text x="530" y="818" class="hdr" fill="#f85149">Critical Safety Checklist</text>
+  <text x="530" y="838" class="warn">1. LEAVE FAULT PIN OPEN! Never wire 3V3 to FAULT.</text>
+  <text x="530" y="857" class="note">   DRV8825 makes its own 3.3V from VMOT; FAULT is an output pin.</text>
+  <text x="530" y="876" class="warn">2. 100 µF (≥35V) cap across VMOT &amp; GND on EACH driver!</text>
+  <text x="530" y="895" class="warn">3. Match EN / VMOT silkscreen — trimpot is at TOP on DRV8825.</text>
+  <text x="530" y="914" class="warn">4. NEVER plug/unplug NEMA 17 wires while VMOT is powered.</text>
+  <text x="530" y="933" class="note">   Tie BOTH GND pins on each DRV8825 + PSU (−) + ESP32 GND.</text>
+
+  <!-- Column 3: Alternate Drivers & Coil Pair Check -->
+  <line x1="995" y1="806" x2="995" y2="944" stroke="#2b384a" stroke-width="1.2"/>
+  <text x="1015" y="818" class="hdr" fill="#79c0ff">Alternate Drivers &amp; Motor Coils</text>
+  <text x="1015" y="838" class="note">• <tspan fill="#e6edf3" font-weight="700">A4988:</tspan> MS1..MS3 + RST + SLP + VDD → 3V3 (1/16).</text>
+  <text x="1015" y="857" class="note">  Set Vref ~0.45 V with 24V UNPLUGGED (USB → VDD).</text>
+  <text x="1015" y="876" class="note">• <tspan fill="#e6edf3" font-weight="700">TMC2209:</tspan> VIO + MS1 + MS2 → 3V3 (1/16). Vref ~0.8–1.0 V.</text>
+  <text x="1015" y="895" class="note">• <tspan fill="#58a6ff" font-weight="700">Coil Check:</tspan> Measure 1–5 Ω across [A1–A2] and [B1–B2].</text>
+  <text x="1015" y="914" class="note">  If motor vibrates in place, swap the middle 2 motor wires.</text>
+  <text x="1015" y="933" class="note">• <tspan fill="#db61a2" font-weight="700">SG90 Servo:</tspan> Needs external 5V (never draw servo from 3V3).</text>
+</svg>

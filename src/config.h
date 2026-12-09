@@ -1,23 +1,72 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
+
+#if defined(ARDUINO_ARCH_LPC176X) || defined(WRITER_BOARD_SKR_V1_4)
+#include <pinmapping.h>
+#endif
 
 namespace Config {
 
-// ================= PINS (NodeMCU-32S + TMC2209) =================
-// Motor 1: Shoulder NEMA 17 (15T pinion -> 60T Shoulder_Hub_60T_Gear)
+// ================= BOARD & PINS =================
+#if defined(ARDUINO_ARCH_LPC176X) || defined(WRITER_BOARD_SKR_V1_4)
+
+#if defined(MCU_LPC1769) || (defined(F_CPU) && F_CPU >= 120000000L)
+constexpr const char* BOARD_NAME = "SKR_V1_4_TURBO_LPC1769";
+#else
+constexpr const char* BOARD_NAME = "SKR_V1_4_LPC1768";
+#endif
+
+// BIGTREETECH SKR V1.4 / V1.4 Turbo (NXP LPC1768 / LPC1769)
+// Standalone Step/Dir drivers (DRV8825 / A4988 / TMC2209 standalone) in X & Y slots
+// Motor 1 (X slot): Shoulder NEMA 17 (19T pinion -> 60T Shoulder_Hub_60T_Gear)
+constexpr uint8_t J1_STEP    = P2_02;  // X_STEP
+constexpr uint8_t J1_DIR     = P2_06;  // X_DIR
+constexpr uint8_t J1_EN      = P2_01;  // X_ENABLE (Active LOW)
+// Motor 2 (Y slot): Coaxial Elbow NEMA 17 (19T pinion -> 48T Transfer_Gear_48T -> 60T/90T GT2 belt)
+constexpr uint8_t J2_STEP    = P0_19;  // Y_STEP
+constexpr uint8_t J2_DIR     = P0_20;  // Y_DIR
+constexpr uint8_t J2_EN      = P2_08;  // Y_ENABLE (Active LOW)
+constexpr uint8_t PEN_SERVO  = P2_00;  // SERVOS header (GND | +5V | P2_00, Hardware PWM1.1)
+
+// KW10-Z1P micro limit switches plugged into X-STOP and Y-STOP headers (Signal + GND)
+constexpr uint8_t J1_ENDSTOP = P1_29;  // X-STOP (Shoulder)
+constexpr uint8_t J2_ENDSTOP = P1_28;  // Y-STOP (Elbow)
+
+// Keep polyline buffer safely within the LPC1768's 32 KB SRAM
+constexpr size_t MAX_PATH_POINTS = 400;
+
+#else
+
+constexpr const char* BOARD_NAME = "ESP32_NODEMCU_32S";
+
+// NodeMCU-32S + DRV8825 / A4988 / TMC2209
+// Motor 1: Shoulder NEMA 17 (19T pinion -> 60T Shoulder_Hub_60T_Gear)
 constexpr uint8_t J1_STEP    = 19;
 constexpr uint8_t J1_DIR     = 21;
-// Motor 2: Coaxial Elbow NEMA 17 (16T pinion -> 48T Transfer_Gear_48T -> 60T/90T GT2 belt)
+constexpr uint8_t J1_EN      = 13;  // Active LOW (shared with J2_EN on ESP32)
+// Motor 2: Coaxial Elbow NEMA 17 (19T pinion -> 48T Transfer_Gear_48T -> 60T/90T GT2 belt)
 constexpr uint8_t J2_STEP    = 22;
 constexpr uint8_t J2_DIR     = 23;
-constexpr uint8_t DRIVER_EN  = 13;  // Active LOW
+constexpr uint8_t J2_EN      = 13;  // Active LOW (shared with J1_EN on ESP32)
 constexpr uint8_t PEN_SERVO  = 18;  // SG90 micro servo (20T pinion + vertical rack)
 
 // KW10-Z1P micro limit switches (from generate_writer.py / cad/Writer.FCStd:
 // LimitSwitch_Shoulder_KW10_Z1P on Base_Plate, LimitSwitch_Elbow_KW10_Z1P on Elbow_Base)
 constexpr uint8_t J1_ENDSTOP = 16;
 constexpr uint8_t J2_ENDSTOP = 17;
+
+constexpr size_t MAX_PATH_POINTS = 1500;
+
+#endif
+
+// Stepper pulse timing (microseconds):
+// DRV8825 requires >= 650 ns DIR setup/hold and >= 1.9 us STEP high/low width.
+// Using 2 us DIR setup + 5 us STEP pulse gives safe margin on 100-240 MHz MCUs
+// and stays fully compatible with A4988 and TMC2209.
+constexpr uint16_t DIR_SETUP_US  = 2;
+constexpr uint16_t STEP_PULSE_US = 5;
 
 // true  = NO switch wired between GPIO and GND (INPUT_PULLUP, LOW when pressed)
 // false = NC switch wired between GPIO and GND (INPUT_PULLUP, HIGH when pressed)
@@ -45,25 +94,27 @@ constexpr float J2_MAX_DEG =  145.0f;
 constexpr float DEFAULT_ELBOW_SIGN = -1.0f;
 
 // ================= COAXIAL DRIVE & STEPPER CALIBRATION =================
+// DRV8825 microstepping jumpers: M2 -> 3V3 (M0, M1 open) = 1/16; M0+M1+M2 -> 3V3 = 1/32
+// (Microsteps and direction inversion can also be changed live in the Web UI Settings.)
 constexpr float FULL_STEPS    = 200.0f;
 constexpr float MICROSTEPS    = 16.0f;
 constexpr float MOTOR_STEPS_PER_DEG = (FULL_STEPS * MICROSTEPS) / 360.0f;
 
-// Stage 1 (Shoulder): 15T motor pinion -> 60T Shoulder_Hub_60T_Gear (4.0:1)
-constexpr float J1_GEAR_RATIO    = 60.0f / 15.0f;  // 4.0f
-// Stage 2 (Elbow base gear): 16T motor pinion -> 48T Transfer_Gear_48T (3.0:1)
-constexpr float J2_STAGE1_RATIO  = 48.0f / 16.0f;  // 3.0f
+// Stage 1 (Shoulder): 19T motor pinion -> 60T Shoulder_Hub_60T_Gear (60/19 ≈ 3.158:1)
+constexpr float J1_GEAR_RATIO    = 60.0f / 19.0f;  // 3.1578947f
+// Stage 2 (Elbow base gear): 19T motor pinion -> 48T Transfer_Gear_48T (48/19 ≈ 2.526:1)
+constexpr float J2_STAGE1_RATIO  = 48.0f / 19.0f;  // 2.5263158f
 // Stage 3 (Elbow long GT2 belt): 60T Transfer_Pulley_60T -> 90T Elbow_Pulley_90T (1.5:1)
 constexpr float J2_STAGE2_RATIO  = 90.0f / 60.0f;  // 1.5f
-// Total elbow reduction: 3.0 * 1.5 = 4.5:1
-constexpr float J2_GEAR_RATIO    = J2_STAGE1_RATIO * J2_STAGE2_RATIO;  // 4.5f
+// Total elbow reduction: (48/19) * 1.5 = 72/19 ≈ 3.789:1
+constexpr float J2_GEAR_RATIO    = J2_STAGE1_RATIO * J2_STAGE2_RATIO;  // 3.7894737f
 
 // Coaxial coupling (from generate_writer.py: tr_ang = theta1 + 1.5 * theta2):
-//   m1_deg = J1_GEAR_RATIO    * j1                         = 4.0 * j1
-//   m2_deg = COAXIAL_COUPLING * j1 + J2_GEAR_RATIO * j2    = 3.0 * j1 + 4.5 * j2
-// When j1 rotates by +1 deg with j2 held fixed, Motor 2 must rotate by +3.0 deg
-// (i.e., 0.75 * Motor 1 speed).
-constexpr float COAXIAL_COUPLING = J2_STAGE1_RATIO;  // 3.0f
+//   m1_deg = J1_GEAR_RATIO    * j1                         = (60/19) * j1
+//   m2_deg = COAXIAL_COUPLING * j1 + J2_GEAR_RATIO * j2    = (48/19) * j1 + (72/19) * j2
+// When j1 rotates by +1 deg with j2 held fixed, Motor 2 must rotate by +2.526 deg
+// (i.e., exactly 0.80 * Motor 1 speed).
+constexpr float COAXIAL_COUPLING = J2_STAGE1_RATIO;  // 2.5263158f
 
 // External spur gears reverse rotation relative to NEMA 17 shaft (both shafts face -Z).
 // Flip M1_INVERT_DIR or M2_INVERT_DIR if a motor moves opposite to +j1 / +j2.

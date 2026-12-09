@@ -15,6 +15,20 @@ struct Joints {
 
 namespace Kinematics {
 
+struct Geometry {
+  float link1Mm  = Config::LINK1_MM;
+  float link2Mm  = Config::LINK2_MM;
+  float j1MinDeg = Config::J1_MIN_DEG;
+  float j1MaxDeg = Config::J1_MAX_DEG;
+  float j2MinDeg = Config::J2_MIN_DEG;
+  float j2MaxDeg = Config::J2_MAX_DEG;
+};
+
+inline Geometry& geometry() {
+  static Geometry g;
+  return g;
+}
+
 constexpr float kPi = 3.14159265358979323846f;
 
 inline float degToRad(float deg) { return deg * (kPi / 180.0f); }
@@ -29,18 +43,20 @@ inline float wrapDeg(float deg) {
 }
 
 inline bool jointsInLimits(const Joints& j) {
-  return j.j1 >= Config::J1_MIN_DEG - 1e-3f &&
-         j.j1 <= Config::J1_MAX_DEG + 1e-3f &&
-         j.j2 >= Config::J2_MIN_DEG - 1e-3f &&
-         j.j2 <= Config::J2_MAX_DEG + 1e-3f;
+  const Geometry& g = geometry();
+  return j.j1 >= g.j1MinDeg - 1e-3f &&
+         j.j1 <= g.j1MaxDeg + 1e-3f &&
+         j.j2 >= g.j2MinDeg - 1e-3f &&
+         j.j2 <= g.j2MaxDeg + 1e-3f;
 }
 
 inline Vec2 forward(const Joints& j) {
-  const float a1  = degToRad(j.j1);
-  const float a12 = degToRad(j.j1 + j.j2);
+  const Geometry& g   = geometry();
+  const float     a1  = degToRad(j.j1);
+  const float     a12 = degToRad(j.j1 + j.j2);
   return {
-    Config::LINK1_MM * cosf(a1) + Config::LINK2_MM * cosf(a12),
-    Config::LINK1_MM * sinf(a1) + Config::LINK2_MM * sinf(a12)
+    g.link1Mm * cosf(a1) + g.link2Mm * cosf(a12),
+    g.link1Mm * sinf(a1) + g.link2Mm * sinf(a12)
   };
 }
 
@@ -48,8 +64,9 @@ inline Vec2 forward(const Joints& j) {
 // branches, including smooth traversal through full 180 deg extension (j2 = 0).
 // When both branches are within joint limits, chooses the branch closest to `hint`.
 inline bool inverse(const Vec2& target, const Joints& hint, Joints& out) {
-  const float l1 = Config::LINK1_MM;
-  const float l2 = Config::LINK2_MM;
+  const Geometry& g = geometry();
+  const float l1 = g.link1Mm;
+  const float l2 = g.link2Mm;
   const float r2 = target.x * target.x + target.y * target.y;
 
   // Avoid shoulder singularity at origin
