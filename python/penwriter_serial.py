@@ -1,13 +1,13 @@
-"""Python USB-serial client library for PenWriter (BIGTREETECH SKR V1.4 & ESP32).
+"""Python USB-serial client library for PenWriter (MKS Gen V1.4, SKR V1.4 & ESP32).
 
-Handles thread-safe communication with the PenWriter firmware over USB CDC
-(SKR V1.4 / V1.4 Turbo) or UART-USB (ESP32), including:
-  - Automatic port discovery via PING/PONG probe
+Handles thread-safe communication with the PenWriter firmware over USB-UART
+(MKS Gen V1.4 ATmega2560 / ESP32) or USB CDC (SKR V1.4 / V1.4 Turbo), including:
+  - Automatic port discovery via PING/PONG probe (including AVR bootloader boot wait)
   - Live telemetry (STATUS JSON) even while a drawing job is running
   - Immediate STOP abort while busy
-  - Chunked polyline upload safe for LPC1768's 128-byte USB CDC RX buffer
-  - Optional host-side settings persistence (~/.penwriter_config.json) so SKR V1.4
-    settings survive board power cycles
+  - Chunked polyline upload & automatic batching safe for ATmega2560 and LPC1768 RAM/RX buffers
+  - Optional host-side settings backup (~/.penwriter_config.json) with automatic
+    re-sync on boards without onboard EEPROM/NVS (SKR V1.4)
 """
 
 from __future__ import annotations
@@ -26,8 +26,13 @@ from serial.tools import list_ports
 
 DEFAULT_BAUD = 115200
 DEFAULT_CONFIG_PATH = Path.home() / ".penwriter_config.json"
+MAX_MKS_PATH_POINTS = 160
+MAX_MKS_POLYLINES = 32
 MAX_SKR_PATH_POINTS = 400
-MAX_PTS_LINE_LEN = 72  # Stay comfortably below LPC1768's 128-byte CDC RX ring buffer
+MAX_SKR_POLYLINES = 64
+MAX_ESP32_PATH_POINTS = 1500
+MAX_ESP32_POLYLINES = 128
+MAX_PTS_LINE_LEN = 56  # Safe for ATmega2560 UART & LPC1768 USB CDC RX ring buffers
 
 CONFIG_KEYS = (
     "penUpUs",
@@ -58,7 +63,7 @@ class PenWriterError(RuntimeError):
 
 
 def list_serial_ports(include_all: bool = False) -> List[Dict[str, Any]]:
-    """Return metadata for detected serial ports, sorting likely SKR/ESP ports first."""
+    """Return metadata for detected serial ports, sorting likely controller ports first."""
     results: List[Dict[str, Any]] = []
     for p in list_ports.comports():
         desc = p.description or ""
@@ -68,16 +73,21 @@ def list_serial_ports(include_all: bool = False) -> List[Dict[str, Any]]:
         # Skip Linux placeholder /dev/ttyS* entries with no attached hardware
         if not include_all and vid is None and hwid.lower() == "n/a" and desc.lower() == "n/a":
             continue
-        # LPC176x Smoothieware/Marlin CDC uses VID 0x1D50 (OpenMoko) or generic CDC/ACM;
-        # ESP32 typically uses CP210x (0x10C4) or CH340 (0x1A86).
+        # MKS Gen V1.4 uses FT232RL (0x0403) or CH340 (0x1A86); Arduino Mega uses 0x2341;
+        # ESP32 typically uses CP210x (0x10C4) or CH340 (0x1A86);
+        # SKR V1.4 (LPC176x) CDC uses VID 0x1D50 (OpenMoko) or generic CDC/ACM.
         score = 0
         dev_lower = p.device.lower()
         desc_lower = desc.lower()
-        if "acm" in dev_lower or "usbmodem" in dev_lower:
+        if "acm" in dev_lower or "usbmodem" in dev_lower or "usbserial" in dev_lower or "ttyusb" in dev_lower:
             score += 3
         if vid == 0x1D50 or "marlin" in desc_lower or "smoothie" in desc_lower or "lpc" in desc_lower:
             score += 5
-        if vid in (0x10C4, 0x1A86, 0x0403) or "usb" in dev_lower:
+        if vid in (0x0403, 0x1A86, 0x10C4, 0x2341):
+            score += 4
+        if any(k in desc_lower for k in ("ft232", "ftdi", "ch340", "cp210", "mega", "arduino")):
+            score += 2
+        if "usb" in dev_lower and score == 0:
             score += 2
         results.append(
             {
@@ -97,7 +107,7 @@ def auto_detect_port(baudrate: int = DEFAULT_BAUD, timeout: float = 1.0) -> str:
     """Probe candidate serial ports with PING and return the first PenWriter port."""
     candidates = list_serial_ports()
     if not candidates:
-        raise PenWriterError("No serial ports found. Plug in the SKR V1.4 USB cable.")
+        raise PenWriterError("No serial ports found. Plug in the controller USB cable.")
 
     errors: List[str] = []
     for cand in candidates:
@@ -237,8 +247,8 @@ class PenWriterSerial:
         )
         self._reader_thread.start()
 
-        # Verify communication with PING (retry briefly in case ESP32 auto-reset on DTR)
-        deadline = time.monotonic() + max(self.timeout, 2.5)
+        # Verify communication with PING (retry to allow ATmega2560/ESP32 DTR auto-reset bootloader)
+        deadline = time.monotonic() + max(self.timeout, 4.0)
         pong = False
         while time.monotonic() < deadline:
             if self.ping(timeout=0.5):
@@ -254,7 +264,8 @@ class PenWriterSerial:
         except Exception:
             self.board_name = "UNKNOWN"
 
-        # Restore persisted settings to SKR V1.4 (which has no ESP32 NVS)
+        # Restore persisted settings to boards without onboard EEPROM/NVS (SKR V1.4).
+        # MKS Gen V1.4 (ATmega2560 EEPROM) and ESP32 (NVS) persist settings on-board.
         if (
             self.sync_config
             and self.config_path is not None
@@ -584,6 +595,14 @@ class PenWriterSerial:
         )
         return self._send_job(cmd, wait=wait)
 
+    def _path_limits(self) -> Tuple[int, int]:
+        board_u = self.board_name.upper()
+        if any(k in board_u for k in ("MKS", "ATMEGA", "AVR")):
+            return MAX_MKS_PATH_POINTS, MAX_MKS_POLYLINES
+        if any(k in board_u for k in ("SKR", "LPC")):
+            return MAX_SKR_PATH_POINTS, MAX_SKR_POLYLINES
+        return MAX_ESP32_PATH_POINTS, MAX_ESP32_POLYLINES
+
     def draw_paths(
         self,
         paths: Sequence[Sequence[Tuple[float, float]]],
@@ -603,12 +622,12 @@ class PenWriterSerial:
                 park_after = bool(cfg.get("parkAfter", 0))
 
         total_pts = sum(len(poly) for poly in non_empty)
-        max_pts = MAX_SKR_PATH_POINTS if "SKR" in self.board_name.upper() else 1500
+        max_pts, max_polys = self._path_limits()
 
-        if total_pts <= max_pts:
+        if total_pts <= max_pts and len(non_empty) <= max_polys:
             return self._upload_and_run_paths(non_empty, bool(auto_home), bool(park_after), wait=wait)
 
-        # Large sketch exceeding single-buffer limit: split into sequential batches
+        # Large sketch exceeding single-buffer point or polyline limit: split into sequential batches
         batches: List[List[List[Tuple[float, float]]]] = []
         current_batch: List[List[Tuple[float, float]]] = []
         current_pts = 0
@@ -627,7 +646,10 @@ class PenWriterSerial:
                         break
                     idx = end - 1
             else:
-                if current_pts + len(poly) > max_pts and current_batch:
+                if (
+                    current_batch
+                    and (current_pts + len(poly) > max_pts or len(current_batch) >= max_polys)
+                ):
                     batches.append(current_batch)
                     current_batch = []
                     current_pts = 0

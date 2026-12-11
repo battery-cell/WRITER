@@ -4,8 +4,8 @@
 Examples:
     python3 python/penwriter_cli.py ports
     python3 python/penwriter_cli.py web --open
-    python3 python/penwriter_cli.py --port /dev/ttyACM0 home
-    python3 python/penwriter_cli.py write "HELLO SKR!" --x -120 --y -420 --height 25
+    python3 python/penwriter_cli.py --port /dev/ttyUSB0 home
+    python3 python/penwriter_cli.py write "HELLO MKS!" --x -120 --y -420 --height 25
     python3 python/penwriter_cli.py repl
 """
 
@@ -29,13 +29,13 @@ from penwriter_web import serve_web_ui
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="PenWriter Python USB-Serial Controller (BIGTREETECH SKR V1.4 & ESP32)"
+        description="PenWriter Python USB-Serial Controller (MKS Gen V1.4, SKR V1.4 & ESP32)"
     )
     parser.add_argument(
         "-p",
         "--port",
         default=None,
-        help="Serial port (e.g. /dev/ttyACM0 or COM5). Auto-detected if omitted.",
+        help="Serial port (e.g. /dev/ttyUSB0, /dev/ttyACM0, or COM5). Auto-detected if omitted.",
     )
     parser.add_argument(
         "-b",
@@ -48,12 +48,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--config-file",
         type=Path,
         default=DEFAULT_CONFIG_PATH,
-        help=f"Local JSON file for persisting SKR settings (default: {DEFAULT_CONFIG_PATH})",
+        help=f"Local JSON file for host-side settings backup (default: {DEFAULT_CONFIG_PATH})",
     )
     parser.add_argument(
         "--no-sync-config",
         action="store_true",
-        help="Do not push saved local settings to the SKR board on connect",
+        help="Do not push saved local settings to boards without onboard EEPROM on connect",
     )
 
     sub = parser.add_subparsers(dest="command", required=True)
@@ -153,7 +153,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("No serial ports detected.")
             return 0
         for p in ports:
-            tag = " [likely SKR/ESP]" if p["score"] >= 3 else ""
+            tag = " [likely controller]" if p["score"] >= 3 else ""
             print(f"{p['device']:20s}  {p['description']}{tag}  ({p['hwid']})")
         return 0
 

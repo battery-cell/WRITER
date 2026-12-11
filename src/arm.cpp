@@ -543,13 +543,15 @@ bool Arm::writeText(const char* text, float startX, float startY,
 
       bool hasPrev = false;
       Vec2 prev{};
-      for (int i = 0; glyph[i] != StrokeFont::END_GLYPH; ++i) {
-        if (glyph[i] == StrokeFont::PEN_UP) {
+      for (int i = 0;; ++i) {
+        const uint8_t code = StrokeFont::readGlyphByte(glyph, i);
+        if (code == StrokeFont::END_GLYPH) break;
+        if (code == StrokeFont::PEN_UP) {
           hasPrev = false;
           continue;
         }
-        const Vec2 pt = toWorld(cx + StrokeFont::pointX(glyph[i]),
-                                cy + StrokeFont::pointY(glyph[i]));
+        const Vec2 pt = toWorld(cx + StrokeFont::pointX(code),
+                                cy + StrokeFont::pointY(code));
         Joints j{};
         if (!Kinematics::inverse(pt, hintJ, j)) return false;
         if (hasPrev && !Kinematics::isSegmentReachable(prev, pt, hintJ)) return false;
@@ -586,15 +588,17 @@ bool Arm::writeText(const char* text, float startX, float startY,
     }
 
     bool penUpNext = true;
-    for (int i = 0; glyph[i] != StrokeFont::END_GLYPH; ++i) {
+    for (int i = 0;; ++i) {
       if (stopRequested_) break;
-      if (glyph[i] == StrokeFont::PEN_UP) {
+      const uint8_t code = StrokeFont::readGlyphByte(glyph, i);
+      if (code == StrokeFont::END_GLYPH) break;
+      if (code == StrokeFont::PEN_UP) {
         penUpNext = true;
         continue;
       }
 
-      const Vec2 pt = toWorld(cx + StrokeFont::pointX(glyph[i]),
-                              cy + StrokeFont::pointY(glyph[i]));
+      const Vec2 pt = toWorld(cx + StrokeFont::pointX(code),
+                              cy + StrokeFont::pointY(code));
       if (penUpNext) {
         if (!travelTo(pt)) {
           setPen(false);
@@ -618,27 +622,31 @@ bool Arm::writeText(const char* text, float startX, float startY,
   return !stopRequested_;
 }
 
-bool Arm::drawPaths(const std::vector<std::vector<Vec2>>& paths) {
+bool Arm::drawPaths(const PathBuffer& paths) {
   if (paths.empty() || !motorsEnabled_ || stopRequested_) return false;
 
   // Validate all strokes before putting pen down
   uint16_t totalSegments = 0;
   {
     Joints hintJ = currentJoints();
-    for (const auto& poly : paths) {
-      if (poly.empty()) continue;
+    for (uint16_t pi = 0; pi < paths.polyCount; ++pi) {
+      const uint16_t start = paths.polyStarts[pi];
+      const uint16_t len   = paths.polyLengths[pi];
+      if (len == 0) continue;
       Joints j{};
-      if (!Kinematics::inverse(poly[0], hintJ, j)) return false;
+      if (!Kinematics::inverse(paths.points[start], hintJ, j)) return false;
       hintJ = j;
-      if (poly.size() == 1) {
+      if (len == 1) {
         ++totalSegments;
         continue;
       }
-      for (size_t i = 1; i < poly.size(); ++i) {
-        if (!Kinematics::isSegmentReachable(poly[i - 1], poly[i], hintJ)) {
+      for (uint16_t i = 1; i < len; ++i) {
+        const Vec2& p0 = paths.points[start + i - 1];
+        const Vec2& p1 = paths.points[start + i];
+        if (!Kinematics::isSegmentReachable(p0, p1, hintJ)) {
           return false;
         }
-        if (!Kinematics::inverse(poly[i], hintJ, j)) return false;
+        if (!Kinematics::inverse(p1, hintJ, j)) return false;
         hintJ = j;
         ++totalSegments;
       }
@@ -649,24 +657,26 @@ bool Arm::drawPaths(const std::vector<std::vector<Vec2>>& paths) {
   progressDone_  = 0;
   progressTotal_ = totalSegments;
 
-  for (const auto& poly : paths) {
+  for (uint16_t pi = 0; pi < paths.polyCount; ++pi) {
     if (stopRequested_) break;
-    if (poly.empty()) continue;
+    const uint16_t start = paths.polyStarts[pi];
+    const uint16_t len   = paths.polyLengths[pi];
+    if (len == 0) continue;
 
-    if (!travelTo(poly[0])) {
+    if (!travelTo(paths.points[start])) {
       setPen(false);
       return false;
     }
     setPen(true);
     if (stopRequested_) break;
 
-    if (poly.size() == 1) {
+    if (len == 1) {
       // Single dot tap
       waitMs(60);
       ++progressDone_;
     } else {
-      for (size_t i = 1; i < poly.size() && !stopRequested_; ++i) {
-        if (!lineTo(poly[i])) {
+      for (uint16_t i = 1; i < len && !stopRequested_; ++i) {
+        if (!lineTo(paths.points[start + i])) {
           setPen(false);
           return false;
         }

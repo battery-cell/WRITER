@@ -1,4 +1,4 @@
-"""Local HTTP Web UI bridge for PenWriter over USB serial (SKR V1.4 / ESP32).
+"""Local HTTP Web UI bridge for PenWriter over USB serial (MKS Gen V1.4 / SKR V1.4 / ESP32).
 
 Serves the interactive whiteboard UI from src/web_ui.h on http://127.0.0.1:8080
 and translates every Web UI request into USB-serial commands via PenWriterSerial.
@@ -208,7 +208,7 @@ def create_web_server(
                 if path == "/wifi/scan":
                     self._send(
                         HTTPStatus.NOT_IMPLEMENTED,
-                        "Wi-Fi is not used on SKR V1.4 (connected over USB serial)",
+                        "Wi-Fi is not used in USB serial mode",
                     )
                     return
 
@@ -252,7 +252,7 @@ def create_web_server(
                 if path in ("/wifi/save", "/wifi/forget"):
                     self._send(
                         HTTPStatus.NOT_IMPLEMENTED,
-                        "Wi-Fi is not used on SKR V1.4 (connected over USB serial)",
+                        "Wi-Fi is not used in USB serial mode",
                     )
                     return
 

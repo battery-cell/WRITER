@@ -10,7 +10,32 @@
 namespace Config {
 
 // ================= BOARD & PINS =================
-#if defined(ARDUINO_ARCH_LPC176X) || defined(WRITER_BOARD_SKR_V1_4)
+#if defined(WRITER_BOARD_MKS_GEN_V1_4) || defined(__AVR_ATmega2560__) || defined(ARDUINO_ARCH_AVR)
+
+constexpr const char* BOARD_NAME = "MKS_GEN_V1_4_ATMEGA2560";
+
+// Makerbase MKS Gen V1.4 (ATmega2560, RAMPS 1.4-compatible pinout)
+// Standalone Step/Dir drivers (DRV8825 / A4988 / TMC2209 standalone) in X & Y slots
+// Motor 1 (X slot): Shoulder NEMA 17 (19T pinion -> 60T Shoulder_Hub_60T_Gear)
+constexpr uint8_t J1_STEP    = 54;  // X_STEP (A0 / PF0)
+constexpr uint8_t J1_DIR     = 55;  // X_DIR  (A1 / PF1)
+constexpr uint8_t J1_EN      = 38;  // X_ENABLE (PD7, Active LOW)
+// Motor 2 (Y slot): Coaxial Elbow NEMA 17 (19T pinion -> 48T Transfer_Gear_48T -> 60T/90T GT2 belt)
+constexpr uint8_t J2_STEP    = 60;  // Y_STEP (A6 / PF6)
+constexpr uint8_t J2_DIR     = 61;  // Y_DIR  (A7 / PF7)
+constexpr uint8_t J2_EN      = 56;  // Y_ENABLE (A2 / PF2, Active LOW)
+constexpr uint8_t PEN_SERVO  = 11;  // SERVOS header D11 / SERVO0 (PB5, S | +5V | GND)
+
+// KW10-Z1P micro limit switches plugged into X- and Y- endstop headers (S + GND)
+constexpr uint8_t J1_ENDSTOP = 3;   // X_MIN / X- (PE5, Shoulder)
+constexpr uint8_t J2_ENDSTOP = 14;  // Y_MIN / Y- (PJ1, Elbow)
+
+// Keep buffers comfortably within ATmega2560's 8 KB SRAM
+constexpr size_t MAX_PATH_POINTS = 160;
+constexpr size_t MAX_POLYLINES   = 32;
+constexpr size_t MAX_TEXT_LEN    = 192;
+
+#elif defined(ARDUINO_ARCH_LPC176X) || defined(WRITER_BOARD_SKR_V1_4)
 
 #if defined(MCU_LPC1769) || (defined(F_CPU) && F_CPU >= 120000000L)
 constexpr const char* BOARD_NAME = "SKR_V1_4_TURBO_LPC1769";
@@ -36,6 +61,8 @@ constexpr uint8_t J2_ENDSTOP = P1_28;  // Y-STOP (Elbow)
 
 // Keep polyline buffer safely within the LPC1768's 32 KB SRAM
 constexpr size_t MAX_PATH_POINTS = 400;
+constexpr size_t MAX_POLYLINES   = 64;
+constexpr size_t MAX_TEXT_LEN    = 512;
 
 #else
 
@@ -58,6 +85,8 @@ constexpr uint8_t J1_ENDSTOP = 16;
 constexpr uint8_t J2_ENDSTOP = 17;
 
 constexpr size_t MAX_PATH_POINTS = 1500;
+constexpr size_t MAX_POLYLINES   = 128;
+constexpr size_t MAX_TEXT_LEN    = 512;
 
 #endif
 

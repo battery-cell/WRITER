@@ -7,9 +7,40 @@
 #else
 #include <Servo.h>
 #endif
-#include <vector>
 #include "config.h"
 #include "kinematics.h"
+
+// Zero-heap polyline buffer (safe for 8 KB SRAM ATmega2560 as well as LPC176x and ESP32)
+struct PathBuffer {
+  Vec2     points[Config::MAX_PATH_POINTS];
+  uint16_t polyStarts[Config::MAX_POLYLINES];
+  uint16_t polyLengths[Config::MAX_POLYLINES];
+  uint16_t pointCount = 0;
+  uint16_t polyCount  = 0;
+
+  void clear() {
+    pointCount = 0;
+    polyCount  = 0;
+  }
+
+  bool empty() const { return pointCount == 0 || polyCount == 0; }
+
+  bool startPoly() {
+    if (polyCount >= Config::MAX_POLYLINES) return false;
+    polyStarts[polyCount]  = pointCount;
+    polyLengths[polyCount] = 0;
+    ++polyCount;
+    return true;
+  }
+
+  bool addPoint(const Vec2& pt) {
+    if (pointCount >= Config::MAX_PATH_POINTS) return false;
+    if (polyCount == 0 && !startPoly()) return false;
+    points[pointCount++] = pt;
+    ++polyLengths[polyCount - 1];
+    return true;
+  }
+};
 
 // AccelStepper subclass enforcing explicit DIR setup time before STEP rising edge
 // and configurable STEP pulse width (required for DRV8825 on a 240 MHz ESP32:
@@ -112,7 +143,7 @@ class Arm {
                  float angleDeg = 0.0f);
 
   // Freehand / vector polyline paths on the 2D XY plane
-  bool drawPaths(const std::vector<std::vector<Vec2>>& paths);
+  bool drawPaths(const PathBuffer& paths);
 
  private:
   long   j1StepsFor(const Joints& j) const;

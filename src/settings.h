@@ -3,6 +3,9 @@
 #include <Arduino.h>
 #if defined(ESP32)
 #include <Preferences.h>
+#elif defined(__AVR__)
+#include <EEPROM.h>
+#include <stddef.h>
 #endif
 #include "config.h"
 
@@ -106,6 +109,33 @@ struct RuntimeSettings {
     m1InvertDir     = prefs.getBool("m1Inv", Config::M1_INVERT_DIR);
     m2InvertDir     = prefs.getBool("m2Inv", Config::M2_INVERT_DIR);
     prefs.end();
+#elif defined(__AVR__)
+    EepromBlob blob{};
+    EEPROM.get(0, blob);
+    if (blob.magic == kEepromMagic &&
+        blob.version == kEepromVersion &&
+        blob.checksum == computeChecksum(blob)) {
+      penUpUs         = blob.penUpUs;
+      penDownUs       = blob.penDownUs;
+      penSettleMs     = blob.penSettleMs;
+      drawSpeedMmS    = blob.drawSpeedMmS;
+      travelSpeedDegS = blob.travelSpeedDegS;
+      autoHome        = (blob.autoHome != 0);
+      parkAfter       = (blob.parkAfter != 0);
+      link1Mm         = blob.link1Mm;
+      link2Mm         = blob.link2Mm;
+      j1MinDeg        = blob.j1MinDeg;
+      j1MaxDeg        = blob.j1MaxDeg;
+      j2MinDeg        = blob.j2MinDeg;
+      j2MaxDeg        = blob.j2MaxDeg;
+      j1HomeDeg       = blob.j1HomeDeg;
+      j2HomeDeg       = blob.j2HomeDeg;
+      m1Teeth         = blob.m1Teeth;
+      m2Teeth         = blob.m2Teeth;
+      microsteps      = blob.microsteps;
+      m1InvertDir     = (blob.m1InvertDir != 0);
+      m2InvertDir     = (blob.m2InvertDir != 0);
+    }
 #endif
     clamp();
   }
@@ -137,8 +167,80 @@ struct RuntimeSettings {
     prefs.putBool("m1Inv", m1InvertDir);
     prefs.putBool("m2Inv", m2InvertDir);
     prefs.end();
+#elif defined(__AVR__)
+    EepromBlob blob{};
+    blob.magic           = kEepromMagic;
+    blob.version         = kEepromVersion;
+    blob.reserved        = 0;
+    blob.penUpUs         = static_cast<int16_t>(penUpUs);
+    blob.penDownUs       = static_cast<int16_t>(penDownUs);
+    blob.penSettleMs     = penSettleMs;
+    blob.drawSpeedMmS    = drawSpeedMmS;
+    blob.travelSpeedDegS = travelSpeedDegS;
+    blob.autoHome        = autoHome ? 1 : 0;
+    blob.parkAfter       = parkAfter ? 1 : 0;
+    blob.link1Mm         = link1Mm;
+    blob.link2Mm         = link2Mm;
+    blob.j1MinDeg        = j1MinDeg;
+    blob.j1MaxDeg        = j1MaxDeg;
+    blob.j2MinDeg        = j2MinDeg;
+    blob.j2MaxDeg        = j2MaxDeg;
+    blob.j1HomeDeg       = j1HomeDeg;
+    blob.j2HomeDeg       = j2HomeDeg;
+    blob.m1Teeth         = m1Teeth;
+    blob.m2Teeth         = m2Teeth;
+    blob.microsteps      = microsteps;
+    blob.m1InvertDir     = m1InvertDir ? 1 : 0;
+    blob.m2InvertDir     = m2InvertDir ? 1 : 0;
+    blob.checksum        = computeChecksum(blob);
+    EEPROM.put(0, blob);
 #endif
   }
+
+#if defined(__AVR__)
+ private:
+  static constexpr uint32_t kEepromMagic   = 0x50573134UL;  // "PW14"
+  static constexpr uint16_t kEepromVersion = 1;
+
+  struct EepromBlob {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t reserved;
+    int16_t  penUpUs;
+    int16_t  penDownUs;
+    uint16_t penSettleMs;
+    float    drawSpeedMmS;
+    float    travelSpeedDegS;
+    uint8_t  autoHome;
+    uint8_t  parkAfter;
+    float    link1Mm;
+    float    link2Mm;
+    float    j1MinDeg;
+    float    j1MaxDeg;
+    float    j2MinDeg;
+    float    j2MaxDeg;
+    float    j1HomeDeg;
+    float    j2HomeDeg;
+    uint8_t  m1Teeth;
+    uint8_t  m2Teeth;
+    uint8_t  microsteps;
+    uint8_t  m1InvertDir;
+    uint8_t  m2InvertDir;
+    uint32_t checksum;
+  };
+
+  static uint32_t computeChecksum(const EepromBlob& blob) {
+    const uint8_t* bytes = reinterpret_cast<const uint8_t*>(&blob);
+    const size_t   len   = offsetof(EepromBlob, checksum);
+    uint32_t hash = 2166136261UL;
+    for (size_t i = 0; i < len; ++i) {
+      hash ^= bytes[i];
+      hash *= 16777619UL;
+    }
+    return hash;
+  }
+ public:
+#endif
 
 #if defined(ESP32)
   void saveWiFi(const String& ssid, const String& pass) {

@@ -14,6 +14,8 @@ import urllib.request
 from pathlib import Path
 
 from penwriter_serial import (
+    MAX_MKS_PATH_POINTS,
+    MAX_MKS_POLYLINES,
     MAX_PTS_LINE_LEN,
     PenWriterError,
     PenWriterSerial,
@@ -22,13 +24,22 @@ from penwriter_serial import (
 from penwriter_web import create_web_server
 
 
-class MockSKRSerial:
-    """In-memory simulator implementing the exact PenWriter SKR V1.4 serial protocol."""
+class MockBoardSerial:
+    """In-memory simulator implementing the exact PenWriter serial protocol."""
 
-    def __init__(self, job_delay: float = 0.03) -> None:
+    def __init__(
+        self,
+        job_delay: float = 0.03,
+        board_name: str = "MKS_GEN_V1_4_ATMEGA2560",
+        max_points: int = MAX_MKS_PATH_POINTS,
+        max_polys: int = MAX_MKS_POLYLINES,
+    ) -> None:
         self._rx_lines: "queue.Queue[bytes]" = queue.Queue()
         self.commands: list[str] = []
         self.job_delay = job_delay
+        self.board_name = board_name
+        self.max_points = max_points
+        self.max_polys = max_polys
         self.closed = False
         self.busy = 0
         self.x = 0.0
@@ -40,6 +51,7 @@ class MockSKRSerial:
         self.homed = 0
         self.msg = "Ready"
         self.staged_pts = 0
+        self.staged_polys = 0
         self.config = {
             "penUpUs": 1000,
             "penDownUs": 1750,
@@ -119,7 +131,7 @@ class MockSKRSerial:
         if cmd == "PING":
             self._emit("PONG")
         elif cmd == "BOARD":
-            self._emit("BOARD=SKR_V1_4_LPC1768")
+            self._emit(f"BOARD={self.board_name}")
         elif cmd == "STOP":
             self._stop_flag = True
             self.pen = 0
@@ -139,10 +151,10 @@ class MockSKRSerial:
                 "busy": self.busy,
                 "progDone": 0,
                 "progTotal": 0,
-                "board": "SKR_V1_4_LPC1768",
+                "board": self.board_name,
                 "wifiMode": "USB",
                 "ip": "USB",
-                "ssid": "SKR_V1_4_LPC1768",
+                "ssid": self.board_name,
                 "host": "usb-serial",
                 "msg": self.msg,
             }
@@ -204,12 +216,17 @@ class MockSKRSerial:
             rest = sub_parts[1] if len(sub_parts) > 1 else ""
             if sub in ("BEGIN", "CLEAR"):
                 self.staged_pts = 0
+                self.staged_polys = 0
                 self._emit("OK: Path buffer cleared")
             elif sub == "POLY":
+                if self.staged_polys >= self.max_polys:
+                    self._emit("ERR: Polyline limit reached")
+                    return
+                self.staged_polys += 1
                 self._emit("OK: Polyline started")
             elif sub == "PTS":
                 pts = [p for p in rest.split(";") if p.strip()]
-                if self.staged_pts + len(pts) > 400:
+                if self.staged_pts + len(pts) > self.max_points:
                     self._emit("ERR: Invalid points or point limit reached")
                     return
                 self.staged_pts += len(pts)
@@ -219,6 +236,7 @@ class MockSKRSerial:
                     self._emit("ERR: Path buffer is empty")
                     return
                 self.staged_pts = 0
+                self.staged_polys = 0
                 self._run_async_job("Drawing sketch", "Sketch complete")
             else:
                 self._emit("ERR: Unknown PATH subcommand")
@@ -227,19 +245,24 @@ class MockSKRSerial:
 
 
 class PenWriterTests(unittest.TestCase):
-    def test_serial_client_end_to_end(self) -> None:
+    def test_mks_gen_v1_4_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             cfg_path = Path(tmpdir) / "penwriter_config.json"
-            mock = MockSKRSerial(job_delay=0.02)
+            mock = MockBoardSerial(
+                job_delay=0.02,
+                board_name="MKS_GEN_V1_4_ATMEGA2560",
+                max_points=MAX_MKS_PATH_POINTS,
+                max_polys=MAX_MKS_POLYLINES,
+            )
 
             with PenWriterSerial(
-                port="/dev/mock_skr",
+                port="/dev/mock_mks",
                 serial_obj=mock,
                 config_path=cfg_path,
                 sync_config=True,
                 auto_connect=True,
             ) as client:
-                self.assertEqual(client.board_name, "SKR_V1_4_LPC1768")
+                self.assertEqual(client.board_name, "MKS_GEN_V1_4_ATMEGA2560")
                 self.assertEqual(client.home(), "Homing complete")
                 self.assertEqual(client.move(-50.0, -400.0), "Move complete")
                 st = client.status()
@@ -251,7 +274,7 @@ class PenWriterTests(unittest.TestCase):
                 with self.assertRaises(PenWriterError):
                     client.move(999.0, 999.0)
 
-                # Config update chunks cleanly and persists to JSON
+                # Config update chunks cleanly
                 client.set_config({"drawSpeed": 55.0, "microsteps": 32, "penUpUs": 1050})
                 self.assertTrue(cfg_path.exists())
                 saved = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -263,14 +286,21 @@ class PenWriterTests(unittest.TestCase):
                 write_cmds = [c for c in mock.commands if c.startswith("WRITEEX ")]
                 self.assertTrue(write_cmds[-1].endswith("LINE 1\\nLINE 2"))
 
-                # Large sketch (>400 pts) splits automatically into batches without overflowing buffer
-                big_poly = [(-100.0 + i * 0.2, -400.0) for i in range(450)]
+                # Large sketch (>160 pts on ATmega2560) splits automatically into batches
+                big_poly = [(-100.0 + i * 0.2, -400.0) for i in range(350)]
                 self.assertEqual(client.draw_paths([big_poly], auto_home=False, park_after=False), "Sketch complete")
                 run_cmds = [c for c in mock.commands if c.startswith("PATH RUN")]
-                self.assertEqual(len(run_cmds), 2)
+                self.assertEqual(len(run_cmds), 3)
                 for c in mock.commands:
                     if c.startswith("PATH PTS "):
                         self.assertLessEqual(len(c), MAX_PTS_LINE_LEN + 25)
+
+                # Many short strokes (>32 polylines on ATmega2560) also split cleanly
+                many_strokes = [[(-80.0 + i, -400.0), (-80.0 + i, -410.0)] for i in range(40)]
+                mock.commands.clear()
+                self.assertEqual(client.draw_paths(many_strokes, auto_home=False, park_after=False), "Sketch complete")
+                run_cmds_poly = [c for c in mock.commands if c.startswith("PATH RUN")]
+                self.assertEqual(len(run_cmds_poly), 2)
 
                 # G-code streaming
                 executed = client.stream_gcode(
@@ -278,8 +308,37 @@ class PenWriterTests(unittest.TestCase):
                 )
                 self.assertEqual(executed, 5)
 
-            # Reconnecting automatically syncs persisted config back to SKR V1.4
-            mock2 = MockSKRSerial(job_delay=0.02)
+    def test_skr_config_resync_and_batching(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = Path(tmpdir) / "penwriter_config.json"
+            mock = MockBoardSerial(
+                job_delay=0.02,
+                board_name="SKR_V1_4_LPC1768",
+                max_points=400,
+                max_polys=64,
+            )
+
+            with PenWriterSerial(
+                port="/dev/mock_skr",
+                serial_obj=mock,
+                config_path=cfg_path,
+                sync_config=True,
+                auto_connect=True,
+            ) as client:
+                self.assertEqual(client.board_name, "SKR_V1_4_LPC1768")
+                client.set_config({"drawSpeed": 55.0, "microsteps": 32})
+                big_poly = [(-100.0 + i * 0.2, -400.0) for i in range(450)]
+                self.assertEqual(client.draw_paths([big_poly], auto_home=False, park_after=False), "Sketch complete")
+                run_cmds = [c for c in mock.commands if c.startswith("PATH RUN")]
+                self.assertEqual(len(run_cmds), 2)
+
+            # Reconnecting automatically syncs persisted config back to SKR V1.4 (no onboard EEPROM)
+            mock2 = MockBoardSerial(
+                job_delay=0.02,
+                board_name="SKR_V1_4_LPC1768",
+                max_points=400,
+                max_polys=64,
+            )
             with PenWriterSerial(
                 port="/dev/mock_skr",
                 serial_obj=mock2,
@@ -292,9 +351,9 @@ class PenWriterTests(unittest.TestCase):
                 self.assertAlmostEqual(cfg2["drawSpeed"], 55.0)
 
     def test_stop_while_busy(self) -> None:
-        mock = MockSKRSerial(job_delay=0.5)
+        mock = MockBoardSerial(job_delay=0.5)
         with PenWriterSerial(
-            port="/dev/mock_skr",
+            port="/dev/mock_mks",
             serial_obj=mock,
             config_path=None,
             sync_config=False,
@@ -308,9 +367,9 @@ class PenWriterTests(unittest.TestCase):
 
     def test_web_ui_bridge(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            mock = MockSKRSerial(job_delay=0.02)
+            mock = MockBoardSerial(job_delay=0.02, board_name="MKS_GEN_V1_4_ATMEGA2560")
             with PenWriterSerial(
-                port="/dev/mock_skr",
+                port="/dev/mock_mks",
                 serial_obj=mock,
                 config_path=Path(tmpdir) / "cfg.json",
                 sync_config=False,
@@ -331,8 +390,8 @@ class PenWriterTests(unittest.TestCase):
                     # GET /status returns USB mode + live board telemetry
                     st = json.loads(urllib.request.urlopen(f"{base}/status").read().decode("utf-8"))
                     self.assertEqual(st["wifiMode"], "USB")
-                    self.assertEqual(st["ip"], "/dev/mock_skr")
-                    self.assertEqual(st["host"], "SKR_V1_4_LPC1768")
+                    self.assertEqual(st["ip"], "/dev/mock_mks")
+                    self.assertEqual(st["host"], "MKS_GEN_V1_4_ATMEGA2560")
 
                     # POST /config updates board & returns 200
                     req = urllib.request.Request(

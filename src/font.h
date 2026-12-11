@@ -1,6 +1,13 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
+#if defined(__AVR__)
+#include <avr/pgmspace.h>
+#define STROKEFONT_PROGMEM PROGMEM
+#else
+#define STROKEFONT_PROGMEM
+#endif
 
 // Single-stroke vector font on a 4 (width) x 6 (height) grid.
 // Origin (0, 0) is bottom-left of each character; (4, 6) is top-right.
@@ -26,112 +33,120 @@ constexpr uint8_t P(uint8_t x, uint8_t y) {
 inline uint8_t pointX(uint8_t packed) { return packed >> 4; }
 inline uint8_t pointY(uint8_t packed) { return packed & 0x0F; }
 
+inline uint8_t readGlyphByte(const uint8_t* glyph, int index) {
+#if defined(__AVR__)
+  return pgm_read_byte(glyph + index);
+#else
+  return glyph[index];
+#endif
+}
+
 struct Glyph {
   char ch;
   const uint8_t* data;
 };
 
 // Uppercase A-Z
-static const uint8_t G_A[] = { P(0,0), P(2,6), P(4,0), PEN_UP, P(1,2), P(3,2), END_GLYPH };
-static const uint8_t G_B[] = { P(0,0), P(0,6), P(3,6), P(4,5), P(4,4), P(3,3), P(0,3),
+static const uint8_t G_A[] STROKEFONT_PROGMEM = { P(0,0), P(2,6), P(4,0), PEN_UP, P(1,2), P(3,2), END_GLYPH };
+static const uint8_t G_B[] STROKEFONT_PROGMEM = { P(0,0), P(0,6), P(3,6), P(4,5), P(4,4), P(3,3), P(0,3),
                                PEN_UP, P(3,3), P(4,2), P(4,1), P(3,0), P(0,0), END_GLYPH };
-static const uint8_t G_C[] = { P(4,5), P(3,6), P(1,6), P(0,5), P(0,1), P(1,0), P(3,0), P(4,1), END_GLYPH };
-static const uint8_t G_D[] = { P(0,0), P(0,6), P(3,6), P(4,5), P(4,1), P(3,0), P(0,0), END_GLYPH };
-static const uint8_t G_E[] = { P(4,6), P(0,6), P(0,0), P(4,0), PEN_UP, P(0,3), P(3,3), END_GLYPH };
-static const uint8_t G_F[] = { P(0,0), P(0,6), P(4,6), PEN_UP, P(0,3), P(3,3), END_GLYPH };
-static const uint8_t G_G[] = { P(4,5), P(3,6), P(1,6), P(0,5), P(0,1), P(1,0), P(3,0), P(4,1), P(4,3), P(2,3), END_GLYPH };
-static const uint8_t G_H[] = { P(0,0), P(0,6), PEN_UP, P(4,6), P(4,0), PEN_UP, P(0,3), P(4,3), END_GLYPH };
-static const uint8_t G_I[] = { P(1,6), P(3,6), PEN_UP, P(2,6), P(2,0), PEN_UP, P(1,0), P(3,0), END_GLYPH };
-static const uint8_t G_J[] = { P(1,6), P(4,6), PEN_UP, P(3,6), P(3,1), P(2,0), P(1,0), P(0,1), END_GLYPH };
-static const uint8_t G_K[] = { P(0,0), P(0,6), PEN_UP, P(4,6), P(0,3), P(4,0), END_GLYPH };
-static const uint8_t G_L[] = { P(0,6), P(0,0), P(4,0), END_GLYPH };
-static const uint8_t G_M[] = { P(0,0), P(0,6), P(2,3), P(4,6), P(4,0), END_GLYPH };
-static const uint8_t G_N[] = { P(0,0), P(0,6), P(4,0), P(4,6), END_GLYPH };
-static const uint8_t G_O[] = { P(1,0), P(0,1), P(0,5), P(1,6), P(3,6), P(4,5), P(4,1), P(3,0), P(1,0), END_GLYPH };
-static const uint8_t G_P[] = { P(0,0), P(0,6), P(3,6), P(4,5), P(4,4), P(3,3), P(0,3), END_GLYPH };
-static const uint8_t G_Q[] = { P(1,0), P(0,1), P(0,5), P(1,6), P(3,6), P(4,5), P(4,1), P(3,0), P(1,0),
+static const uint8_t G_C[] STROKEFONT_PROGMEM = { P(4,5), P(3,6), P(1,6), P(0,5), P(0,1), P(1,0), P(3,0), P(4,1), END_GLYPH };
+static const uint8_t G_D[] STROKEFONT_PROGMEM = { P(0,0), P(0,6), P(3,6), P(4,5), P(4,1), P(3,0), P(0,0), END_GLYPH };
+static const uint8_t G_E[] STROKEFONT_PROGMEM = { P(4,6), P(0,6), P(0,0), P(4,0), PEN_UP, P(0,3), P(3,3), END_GLYPH };
+static const uint8_t G_F[] STROKEFONT_PROGMEM = { P(0,0), P(0,6), P(4,6), PEN_UP, P(0,3), P(3,3), END_GLYPH };
+static const uint8_t G_G[] STROKEFONT_PROGMEM = { P(4,5), P(3,6), P(1,6), P(0,5), P(0,1), P(1,0), P(3,0), P(4,1), P(4,3), P(2,3), END_GLYPH };
+static const uint8_t G_H[] STROKEFONT_PROGMEM = { P(0,0), P(0,6), PEN_UP, P(4,6), P(4,0), PEN_UP, P(0,3), P(4,3), END_GLYPH };
+static const uint8_t G_I[] STROKEFONT_PROGMEM = { P(1,6), P(3,6), PEN_UP, P(2,6), P(2,0), PEN_UP, P(1,0), P(3,0), END_GLYPH };
+static const uint8_t G_J[] STROKEFONT_PROGMEM = { P(1,6), P(4,6), PEN_UP, P(3,6), P(3,1), P(2,0), P(1,0), P(0,1), END_GLYPH };
+static const uint8_t G_K[] STROKEFONT_PROGMEM = { P(0,0), P(0,6), PEN_UP, P(4,6), P(0,3), P(4,0), END_GLYPH };
+static const uint8_t G_L[] STROKEFONT_PROGMEM = { P(0,6), P(0,0), P(4,0), END_GLYPH };
+static const uint8_t G_M[] STROKEFONT_PROGMEM = { P(0,0), P(0,6), P(2,3), P(4,6), P(4,0), END_GLYPH };
+static const uint8_t G_N[] STROKEFONT_PROGMEM = { P(0,0), P(0,6), P(4,0), P(4,6), END_GLYPH };
+static const uint8_t G_O[] STROKEFONT_PROGMEM = { P(1,0), P(0,1), P(0,5), P(1,6), P(3,6), P(4,5), P(4,1), P(3,0), P(1,0), END_GLYPH };
+static const uint8_t G_P[] STROKEFONT_PROGMEM = { P(0,0), P(0,6), P(3,6), P(4,5), P(4,4), P(3,3), P(0,3), END_GLYPH };
+static const uint8_t G_Q[] STROKEFONT_PROGMEM = { P(1,0), P(0,1), P(0,5), P(1,6), P(3,6), P(4,5), P(4,1), P(3,0), P(1,0),
                                PEN_UP, P(2,2), P(4,0), END_GLYPH };
-static const uint8_t G_R[] = { P(0,0), P(0,6), P(3,6), P(4,5), P(4,4), P(3,3), P(0,3),
+static const uint8_t G_R[] STROKEFONT_PROGMEM = { P(0,0), P(0,6), P(3,6), P(4,5), P(4,4), P(3,3), P(0,3),
                                PEN_UP, P(2,3), P(4,0), END_GLYPH };
-static const uint8_t G_S[] = { P(4,5), P(3,6), P(1,6), P(0,5), P(0,4), P(1,3), P(3,3), P(4,2), P(4,1), P(3,0), P(1,0), P(0,1), END_GLYPH };
-static const uint8_t G_T[] = { P(0,6), P(4,6), PEN_UP, P(2,6), P(2,0), END_GLYPH };
-static const uint8_t G_U[] = { P(0,6), P(0,1), P(1,0), P(3,0), P(4,1), P(4,6), END_GLYPH };
-static const uint8_t G_V[] = { P(0,6), P(2,0), P(4,6), END_GLYPH };
-static const uint8_t G_W[] = { P(0,6), P(1,0), P(2,3), P(3,0), P(4,6), END_GLYPH };
-static const uint8_t G_X[] = { P(0,6), P(4,0), PEN_UP, P(4,6), P(0,0), END_GLYPH };
-static const uint8_t G_Y[] = { P(0,6), P(2,3), P(4,6), PEN_UP, P(2,3), P(2,0), END_GLYPH };
-static const uint8_t G_Z[] = { P(0,6), P(4,6), P(0,0), P(4,0), END_GLYPH };
+static const uint8_t G_S[] STROKEFONT_PROGMEM = { P(4,5), P(3,6), P(1,6), P(0,5), P(0,4), P(1,3), P(3,3), P(4,2), P(4,1), P(3,0), P(1,0), P(0,1), END_GLYPH };
+static const uint8_t G_T[] STROKEFONT_PROGMEM = { P(0,6), P(4,6), PEN_UP, P(2,6), P(2,0), END_GLYPH };
+static const uint8_t G_U[] STROKEFONT_PROGMEM = { P(0,6), P(0,1), P(1,0), P(3,0), P(4,1), P(4,6), END_GLYPH };
+static const uint8_t G_V[] STROKEFONT_PROGMEM = { P(0,6), P(2,0), P(4,6), END_GLYPH };
+static const uint8_t G_W[] STROKEFONT_PROGMEM = { P(0,6), P(1,0), P(2,3), P(3,0), P(4,6), END_GLYPH };
+static const uint8_t G_X[] STROKEFONT_PROGMEM = { P(0,6), P(4,0), PEN_UP, P(4,6), P(0,0), END_GLYPH };
+static const uint8_t G_Y[] STROKEFONT_PROGMEM = { P(0,6), P(2,3), P(4,6), PEN_UP, P(2,3), P(2,0), END_GLYPH };
+static const uint8_t G_Z[] STROKEFONT_PROGMEM = { P(0,6), P(4,6), P(0,0), P(4,0), END_GLYPH };
 
 // Lowercase a-z (x-height = 4, ascenders = 6)
-static const uint8_t G_a[] = { P(1,4), P(3,4), P(4,3), P(4,0), PEN_UP, P(4,2), P(1,2), P(0,1), P(1,0), P(3,0), P(4,1), END_GLYPH };
-static const uint8_t G_b[] = { P(0,6), P(0,0), P(3,0), P(4,1), P(4,3), P(3,4), P(0,4), END_GLYPH };
-static const uint8_t G_c[] = { P(4,3), P(3,4), P(1,4), P(0,3), P(0,1), P(1,0), P(3,0), P(4,1), END_GLYPH };
-static const uint8_t G_d[] = { P(4,6), P(4,0), P(1,0), P(0,1), P(0,3), P(1,4), P(4,4), END_GLYPH };
-static const uint8_t G_e[] = { P(0,2), P(4,2), P(4,3), P(3,4), P(1,4), P(0,3), P(0,1), P(1,0), P(3,0), P(4,1), END_GLYPH };
-static const uint8_t G_f[] = { P(4,5), P(3,6), P(2,6), P(1,5), P(1,0), PEN_UP, P(0,4), P(3,4), END_GLYPH };
-static const uint8_t G_g[] = { P(4,4), P(1,4), P(0,3), P(1,2), P(4,2), PEN_UP, P(4,4), P(4,1), P(3,0), P(1,0), P(0,1), END_GLYPH };
-static const uint8_t G_h[] = { P(0,6), P(0,0), PEN_UP, P(0,3), P(1,4), P(3,4), P(4,3), P(4,0), END_GLYPH };
-static const uint8_t G_i[] = { P(2,4), P(2,0), PEN_UP, P(2,6), P(2,5), END_GLYPH };
-static const uint8_t G_j[] = { P(3,4), P(3,1), P(2,0), P(1,0), P(0,1), PEN_UP, P(3,6), P(3,5), END_GLYPH };
-static const uint8_t G_k[] = { P(0,6), P(0,0), PEN_UP, P(4,4), P(0,2), P(4,0), END_GLYPH };
-static const uint8_t G_l[] = { P(1,6), P(2,6), P(2,1), P(3,0), END_GLYPH };
-static const uint8_t G_m[] = { P(0,4), P(0,0), PEN_UP, P(0,3), P(1,4), P(2,3), P(2,0), PEN_UP, P(2,3), P(3,4), P(4,3), P(4,0), END_GLYPH };
-static const uint8_t G_n[] = { P(0,4), P(0,0), PEN_UP, P(0,3), P(1,4), P(3,4), P(4,3), P(4,0), END_GLYPH };
-static const uint8_t G_o[] = { P(1,4), P(3,4), P(4,3), P(4,1), P(3,0), P(1,0), P(0,1), P(0,3), P(1,4), END_GLYPH };
-static const uint8_t G_p[] = { P(0,0), P(0,5), P(3,5), P(4,4), P(4,3), P(3,2), P(0,2), END_GLYPH };
-static const uint8_t G_q[] = { P(4,0), P(4,5), P(1,5), P(0,4), P(0,3), P(1,2), P(4,2), END_GLYPH };
-static const uint8_t G_r[] = { P(1,4), P(1,0), PEN_UP, P(1,3), P(2,4), P(4,4), END_GLYPH };
-static const uint8_t G_s[] = { P(4,3), P(3,4), P(1,4), P(0,3), P(1,2), P(3,2), P(4,1), P(3,0), P(1,0), P(0,1), END_GLYPH };
-static const uint8_t G_t[] = { P(2,6), P(2,1), P(3,0), P(4,0), PEN_UP, P(1,4), P(4,4), END_GLYPH };
-static const uint8_t G_u[] = { P(0,4), P(0,1), P(1,0), P(3,0), P(4,1), P(4,4), PEN_UP, P(4,1), P(4,0), END_GLYPH };
-static const uint8_t G_v[] = { P(0,4), P(2,0), P(4,4), END_GLYPH };
-static const uint8_t G_w[] = { P(0,4), P(1,0), P(2,2), P(3,0), P(4,4), END_GLYPH };
-static const uint8_t G_x[] = { P(0,4), P(4,0), PEN_UP, P(4,4), P(0,0), END_GLYPH };
-static const uint8_t G_y[] = { P(0,4), P(2,2), P(4,4), PEN_UP, P(2,2), P(1,0), P(0,0), END_GLYPH };
-static const uint8_t G_z[] = { P(0,4), P(4,4), P(0,0), P(4,0), END_GLYPH };
+static const uint8_t G_a[] STROKEFONT_PROGMEM = { P(1,4), P(3,4), P(4,3), P(4,0), PEN_UP, P(4,2), P(1,2), P(0,1), P(1,0), P(3,0), P(4,1), END_GLYPH };
+static const uint8_t G_b[] STROKEFONT_PROGMEM = { P(0,6), P(0,0), P(3,0), P(4,1), P(4,3), P(3,4), P(0,4), END_GLYPH };
+static const uint8_t G_c[] STROKEFONT_PROGMEM = { P(4,3), P(3,4), P(1,4), P(0,3), P(0,1), P(1,0), P(3,0), P(4,1), END_GLYPH };
+static const uint8_t G_d[] STROKEFONT_PROGMEM = { P(4,6), P(4,0), P(1,0), P(0,1), P(0,3), P(1,4), P(4,4), END_GLYPH };
+static const uint8_t G_e[] STROKEFONT_PROGMEM = { P(0,2), P(4,2), P(4,3), P(3,4), P(1,4), P(0,3), P(0,1), P(1,0), P(3,0), P(4,1), END_GLYPH };
+static const uint8_t G_f[] STROKEFONT_PROGMEM = { P(4,5), P(3,6), P(2,6), P(1,5), P(1,0), PEN_UP, P(0,4), P(3,4), END_GLYPH };
+static const uint8_t G_g[] STROKEFONT_PROGMEM = { P(4,4), P(1,4), P(0,3), P(1,2), P(4,2), PEN_UP, P(4,4), P(4,1), P(3,0), P(1,0), P(0,1), END_GLYPH };
+static const uint8_t G_h[] STROKEFONT_PROGMEM = { P(0,6), P(0,0), PEN_UP, P(0,3), P(1,4), P(3,4), P(4,3), P(4,0), END_GLYPH };
+static const uint8_t G_i[] STROKEFONT_PROGMEM = { P(2,4), P(2,0), PEN_UP, P(2,6), P(2,5), END_GLYPH };
+static const uint8_t G_j[] STROKEFONT_PROGMEM = { P(3,4), P(3,1), P(2,0), P(1,0), P(0,1), PEN_UP, P(3,6), P(3,5), END_GLYPH };
+static const uint8_t G_k[] STROKEFONT_PROGMEM = { P(0,6), P(0,0), PEN_UP, P(4,4), P(0,2), P(4,0), END_GLYPH };
+static const uint8_t G_l[] STROKEFONT_PROGMEM = { P(1,6), P(2,6), P(2,1), P(3,0), END_GLYPH };
+static const uint8_t G_m[] STROKEFONT_PROGMEM = { P(0,4), P(0,0), PEN_UP, P(0,3), P(1,4), P(2,3), P(2,0), PEN_UP, P(2,3), P(3,4), P(4,3), P(4,0), END_GLYPH };
+static const uint8_t G_n[] STROKEFONT_PROGMEM = { P(0,4), P(0,0), PEN_UP, P(0,3), P(1,4), P(3,4), P(4,3), P(4,0), END_GLYPH };
+static const uint8_t G_o[] STROKEFONT_PROGMEM = { P(1,4), P(3,4), P(4,3), P(4,1), P(3,0), P(1,0), P(0,1), P(0,3), P(1,4), END_GLYPH };
+static const uint8_t G_p[] STROKEFONT_PROGMEM = { P(0,0), P(0,5), P(3,5), P(4,4), P(4,3), P(3,2), P(0,2), END_GLYPH };
+static const uint8_t G_q[] STROKEFONT_PROGMEM = { P(4,0), P(4,5), P(1,5), P(0,4), P(0,3), P(1,2), P(4,2), END_GLYPH };
+static const uint8_t G_r[] STROKEFONT_PROGMEM = { P(1,4), P(1,0), PEN_UP, P(1,3), P(2,4), P(4,4), END_GLYPH };
+static const uint8_t G_s[] STROKEFONT_PROGMEM = { P(4,3), P(3,4), P(1,4), P(0,3), P(1,2), P(3,2), P(4,1), P(3,0), P(1,0), P(0,1), END_GLYPH };
+static const uint8_t G_t[] STROKEFONT_PROGMEM = { P(2,6), P(2,1), P(3,0), P(4,0), PEN_UP, P(1,4), P(4,4), END_GLYPH };
+static const uint8_t G_u[] STROKEFONT_PROGMEM = { P(0,4), P(0,1), P(1,0), P(3,0), P(4,1), P(4,4), PEN_UP, P(4,1), P(4,0), END_GLYPH };
+static const uint8_t G_v[] STROKEFONT_PROGMEM = { P(0,4), P(2,0), P(4,4), END_GLYPH };
+static const uint8_t G_w[] STROKEFONT_PROGMEM = { P(0,4), P(1,0), P(2,2), P(3,0), P(4,4), END_GLYPH };
+static const uint8_t G_x[] STROKEFONT_PROGMEM = { P(0,4), P(4,0), PEN_UP, P(4,4), P(0,0), END_GLYPH };
+static const uint8_t G_y[] STROKEFONT_PROGMEM = { P(0,4), P(2,2), P(4,4), PEN_UP, P(2,2), P(1,0), P(0,0), END_GLYPH };
+static const uint8_t G_z[] STROKEFONT_PROGMEM = { P(0,4), P(4,4), P(0,0), P(4,0), END_GLYPH };
 
 // Digits 0-9
-static const uint8_t G_0[] = { P(1,0), P(0,1), P(0,5), P(1,6), P(3,6), P(4,5), P(4,1), P(3,0), P(1,0),
+static const uint8_t G_0[] STROKEFONT_PROGMEM = { P(1,0), P(0,1), P(0,5), P(1,6), P(3,6), P(4,5), P(4,1), P(3,0), P(1,0),
                                PEN_UP, P(0,1), P(4,5), END_GLYPH };
-static const uint8_t G_1[] = { P(1,5), P(2,6), P(2,0), PEN_UP, P(1,0), P(3,0), END_GLYPH };
-static const uint8_t G_2[] = { P(0,5), P(1,6), P(3,6), P(4,5), P(4,4), P(0,0), P(4,0), END_GLYPH };
-static const uint8_t G_3[] = { P(0,5), P(1,6), P(3,6), P(4,5), P(4,4), P(3,3), P(2,3),
+static const uint8_t G_1[] STROKEFONT_PROGMEM = { P(1,5), P(2,6), P(2,0), PEN_UP, P(1,0), P(3,0), END_GLYPH };
+static const uint8_t G_2[] STROKEFONT_PROGMEM = { P(0,5), P(1,6), P(3,6), P(4,5), P(4,4), P(0,0), P(4,0), END_GLYPH };
+static const uint8_t G_3[] STROKEFONT_PROGMEM = { P(0,5), P(1,6), P(3,6), P(4,5), P(4,4), P(3,3), P(2,3),
                                PEN_UP, P(3,3), P(4,2), P(4,1), P(3,0), P(1,0), P(0,1), END_GLYPH };
-static const uint8_t G_4[] = { P(3,0), P(3,6), P(0,2), P(4,2), END_GLYPH };
-static const uint8_t G_5[] = { P(4,6), P(0,6), P(0,3), P(3,3), P(4,2), P(4,1), P(3,0), P(1,0), P(0,1), END_GLYPH };
-static const uint8_t G_6[] = { P(3,6), P(1,6), P(0,5), P(0,1), P(1,0), P(3,0), P(4,1), P(4,2), P(3,3), P(0,3), END_GLYPH };
-static const uint8_t G_7[] = { P(0,6), P(4,6), P(1,0), END_GLYPH };
-static const uint8_t G_8[] = { P(1,3), P(0,4), P(0,5), P(1,6), P(3,6), P(4,5), P(4,4), P(3,3),
+static const uint8_t G_4[] STROKEFONT_PROGMEM = { P(3,0), P(3,6), P(0,2), P(4,2), END_GLYPH };
+static const uint8_t G_5[] STROKEFONT_PROGMEM = { P(4,6), P(0,6), P(0,3), P(3,3), P(4,2), P(4,1), P(3,0), P(1,0), P(0,1), END_GLYPH };
+static const uint8_t G_6[] STROKEFONT_PROGMEM = { P(3,6), P(1,6), P(0,5), P(0,1), P(1,0), P(3,0), P(4,1), P(4,2), P(3,3), P(0,3), END_GLYPH };
+static const uint8_t G_7[] STROKEFONT_PROGMEM = { P(0,6), P(4,6), P(1,0), END_GLYPH };
+static const uint8_t G_8[] STROKEFONT_PROGMEM = { P(1,3), P(0,4), P(0,5), P(1,6), P(3,6), P(4,5), P(4,4), P(3,3),
                                P(1,3), P(0,2), P(0,1), P(1,0), P(3,0), P(4,1), P(4,2), P(3,3), END_GLYPH };
-static const uint8_t G_9[] = { P(4,3), P(1,3), P(0,4), P(0,5), P(1,6), P(3,6), P(4,5), P(4,1), P(3,0), P(1,0), END_GLYPH };
+static const uint8_t G_9[] STROKEFONT_PROGMEM = { P(4,3), P(1,3), P(0,4), P(0,5), P(1,6), P(3,6), P(4,5), P(4,1), P(3,0), P(1,0), END_GLYPH };
 
 // Punctuation & Symbols
-static const uint8_t G_DOT[]   = { P(2,0), P(2,1), END_GLYPH };
-static const uint8_t G_COMMA[] = { P(2,1), P(1,0), END_GLYPH };
-static const uint8_t G_BANG[]  = { P(2,6), P(2,2), PEN_UP, P(2,1), P(2,0), END_GLYPH };
-static const uint8_t G_QUEST[] = { P(0,5), P(1,6), P(3,6), P(4,5), P(4,4), P(2,3), P(2,2), PEN_UP, P(2,1), P(2,0), END_GLYPH };
-static const uint8_t G_DASH[]  = { P(1,3), P(3,3), END_GLYPH };
-static const uint8_t G_PLUS[]  = { P(2,1), P(2,5), PEN_UP, P(0,3), P(4,3), END_GLYPH };
-static const uint8_t G_COLON[] = { P(2,4), P(2,5), PEN_UP, P(2,1), P(2,2), END_GLYPH };
-static const uint8_t G_SEMI[]  = { P(2,4), P(2,5), PEN_UP, P(2,1), P(1,0), END_GLYPH };
-static const uint8_t G_SLASH[] = { P(0,0), P(4,6), END_GLYPH };
-static const uint8_t G_LPAR[]  = { P(3,6), P(1,4), P(1,2), P(3,0), END_GLYPH };
-static const uint8_t G_RPAR[]  = { P(1,6), P(3,4), P(3,2), P(1,0), END_GLYPH };
-static const uint8_t G_LBRK[]  = { P(3,6), P(1,6), P(1,0), P(3,0), END_GLYPH };
-static const uint8_t G_RBRK[]  = { P(1,6), P(3,6), P(3,0), P(1,0), END_GLYPH };
-static const uint8_t G_UNDER[] = { P(0,0), P(4,0), END_GLYPH };
-static const uint8_t G_EQ[]    = { P(0,4), P(4,4), PEN_UP, P(0,2), P(4,2), END_GLYPH };
-static const uint8_t G_APOS[]  = { P(2,6), P(2,4), END_GLYPH };
-static const uint8_t G_QUOT[]  = { P(1,6), P(1,4), PEN_UP, P(3,6), P(3,4), END_GLYPH };
-static const uint8_t G_STAR[]  = { P(2,1), P(2,5), PEN_UP, P(0,2), P(4,4), PEN_UP, P(0,4), P(4,2), END_GLYPH };
-static const uint8_t G_LT[]    = { P(3,5), P(1,3), P(3,1), END_GLYPH };
-static const uint8_t G_GT[]    = { P(1,5), P(3,3), P(1,1), END_GLYPH };
-static const uint8_t G_HASH[]  = { P(1,6), P(1,0), PEN_UP, P(3,6), P(3,0), PEN_UP, P(0,4), P(4,4), PEN_UP, P(0,2), P(4,2), END_GLYPH };
-static const uint8_t G_PCT[]   = { P(0,0), P(4,6), PEN_UP, P(0,5), P(1,6), P(1,5), P(0,5), PEN_UP, P(3,1), P(4,1), P(4,0), P(3,0), P(3,1), END_GLYPH };
-static const uint8_t G_AT[]    = { P(3,2), P(2,2), P(1,3), P(2,4), P(3,4), P(3,2), P(4,2), P(4,5), P(3,6), P(1,6), P(0,5), P(0,1), P(1,0), P(4,0), END_GLYPH };
-static const uint8_t G_AMP[]   = { P(4,0), P(0,4), P(0,5), P(1,6), P(2,6), P(3,5), P(0,2), P(0,1), P(1,0), P(2,0), P(4,2), END_GLYPH };
+static const uint8_t G_DOT[]   STROKEFONT_PROGMEM = { P(2,0), P(2,1), END_GLYPH };
+static const uint8_t G_COMMA[] STROKEFONT_PROGMEM = { P(2,1), P(1,0), END_GLYPH };
+static const uint8_t G_BANG[]  STROKEFONT_PROGMEM = { P(2,6), P(2,2), PEN_UP, P(2,1), P(2,0), END_GLYPH };
+static const uint8_t G_QUEST[] STROKEFONT_PROGMEM = { P(0,5), P(1,6), P(3,6), P(4,5), P(4,4), P(2,3), P(2,2), PEN_UP, P(2,1), P(2,0), END_GLYPH };
+static const uint8_t G_DASH[]  STROKEFONT_PROGMEM = { P(1,3), P(3,3), END_GLYPH };
+static const uint8_t G_PLUS[]  STROKEFONT_PROGMEM = { P(2,1), P(2,5), PEN_UP, P(0,3), P(4,3), END_GLYPH };
+static const uint8_t G_COLON[] STROKEFONT_PROGMEM = { P(2,4), P(2,5), PEN_UP, P(2,1), P(2,2), END_GLYPH };
+static const uint8_t G_SEMI[]  STROKEFONT_PROGMEM = { P(2,4), P(2,5), PEN_UP, P(2,1), P(1,0), END_GLYPH };
+static const uint8_t G_SLASH[] STROKEFONT_PROGMEM = { P(0,0), P(4,6), END_GLYPH };
+static const uint8_t G_LPAR[]  STROKEFONT_PROGMEM = { P(3,6), P(1,4), P(1,2), P(3,0), END_GLYPH };
+static const uint8_t G_RPAR[]  STROKEFONT_PROGMEM = { P(1,6), P(3,4), P(3,2), P(1,0), END_GLYPH };
+static const uint8_t G_LBRK[]  STROKEFONT_PROGMEM = { P(3,6), P(1,6), P(1,0), P(3,0), END_GLYPH };
+static const uint8_t G_RBRK[]  STROKEFONT_PROGMEM = { P(1,6), P(3,6), P(3,0), P(1,0), END_GLYPH };
+static const uint8_t G_UNDER[] STROKEFONT_PROGMEM = { P(0,0), P(4,0), END_GLYPH };
+static const uint8_t G_EQ[]    STROKEFONT_PROGMEM = { P(0,4), P(4,4), PEN_UP, P(0,2), P(4,2), END_GLYPH };
+static const uint8_t G_APOS[]  STROKEFONT_PROGMEM = { P(2,6), P(2,4), END_GLYPH };
+static const uint8_t G_QUOT[]  STROKEFONT_PROGMEM = { P(1,6), P(1,4), PEN_UP, P(3,6), P(3,4), END_GLYPH };
+static const uint8_t G_STAR[]  STROKEFONT_PROGMEM = { P(2,1), P(2,5), PEN_UP, P(0,2), P(4,4), PEN_UP, P(0,4), P(4,2), END_GLYPH };
+static const uint8_t G_LT[]    STROKEFONT_PROGMEM = { P(3,5), P(1,3), P(3,1), END_GLYPH };
+static const uint8_t G_GT[]    STROKEFONT_PROGMEM = { P(1,5), P(3,3), P(1,1), END_GLYPH };
+static const uint8_t G_HASH[]  STROKEFONT_PROGMEM = { P(1,6), P(1,0), PEN_UP, P(3,6), P(3,0), PEN_UP, P(0,4), P(4,4), PEN_UP, P(0,2), P(4,2), END_GLYPH };
+static const uint8_t G_PCT[]   STROKEFONT_PROGMEM = { P(0,0), P(4,6), PEN_UP, P(0,5), P(1,6), P(1,5), P(0,5), PEN_UP, P(3,1), P(4,1), P(4,0), P(3,0), P(3,1), END_GLYPH };
+static const uint8_t G_AT[]    STROKEFONT_PROGMEM = { P(3,2), P(2,2), P(1,3), P(2,4), P(3,4), P(3,2), P(4,2), P(4,5), P(3,6), P(1,6), P(0,5), P(0,1), P(1,0), P(4,0), END_GLYPH };
+static const uint8_t G_AMP[]   STROKEFONT_PROGMEM = { P(4,0), P(0,4), P(0,5), P(1,6), P(2,6), P(3,5), P(0,2), P(0,1), P(1,0), P(2,0), P(4,2), END_GLYPH };
 
-static const Glyph kGlyphs[] = {
+static const Glyph kGlyphs[] STROKEFONT_PROGMEM = {
   {'A', G_A}, {'B', G_B}, {'C', G_C}, {'D', G_D}, {'E', G_E}, {'F', G_F},
   {'G', G_G}, {'H', G_H}, {'I', G_I}, {'J', G_J}, {'K', G_K}, {'L', G_L},
   {'M', G_M}, {'N', G_N}, {'O', G_O}, {'P', G_P}, {'Q', G_Q}, {'R', G_R},
@@ -153,8 +168,15 @@ static const Glyph kGlyphs[] = {
 };
 
 inline const uint8_t* lookup(char c) {
-  for (const auto& g : kGlyphs) {
-    if (g.ch == c) return g.data;
+  constexpr size_t count = sizeof(kGlyphs) / sizeof(kGlyphs[0]);
+  for (size_t i = 0; i < count; ++i) {
+#if defined(__AVR__)
+    if (static_cast<char>(pgm_read_byte(&kGlyphs[i].ch)) == c) {
+      return reinterpret_cast<const uint8_t*>(pgm_read_ptr(&kGlyphs[i].data));
+    }
+#else
+    if (kGlyphs[i].ch == c) return kGlyphs[i].data;
+#endif
   }
   return nullptr;
 }

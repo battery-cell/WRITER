@@ -8,6 +8,8 @@
 #include <CDCSerial.h>
 #include <usb/cdcuser.h>
 #include <usb/usbhw.h>
+#elif defined(__AVR__)
+#include <avr/pgmspace.h>
 #endif
 #include <ctype.h>
 #include <math.h>
@@ -15,8 +17,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <string>
-#include <vector>
 
 #include "arm.h"
 #include "config.h"
@@ -54,36 +54,63 @@ struct Job {
     WriteText,
     DrawPaths
   };
-  Type                           type      = Type::None;
-  float                          a         = 0.0f;
-  float                          b         = 0.0f;
-  float                          height    = Config::DEFAULT_CHAR_HEIGHT;
-  float                          angle     = 0.0f;
-  bool                           flag      = false;
-  bool                           autoHome  = false;
-  bool                           parkAfter = false;
-  std::string                    text;
-  std::vector<std::vector<Vec2>> paths;
+  Type  type      = Type::None;
+  float a         = 0.0f;
+  float b         = 0.0f;
+  float height    = Config::DEFAULT_CHAR_HEIGHT;
+  float angle     = 0.0f;
+  bool  flag      = false;
+  bool  autoHome  = false;
+  bool  parkAfter = false;
+  char  text[Config::MAX_TEXT_LEN + 1] = {};
 };
 
-Job         pendingJob;
-bool        busy = false;
-std::string lastMessage = "Ready";
+Job        pendingJob;
+PathBuffer pathBuf;
+bool       busy = false;
+char       lastMessage[64] = "Ready";
 
-// Staging buffer for incremental serial polyline upload (PATH BEGIN/POLY/PTS/RUN)
-std::vector<std::vector<Vec2>> stagedPaths;
-size_t                         stagedPointCount = 0;
+#if defined(__AVR__)
+void setLastMessageP(const char* progmemMsg) {
+  if (!progmemMsg) {
+    lastMessage[0] = '\0';
+    return;
+  }
+  strncpy_P(lastMessage, progmemMsg, sizeof(lastMessage) - 1);
+  lastMessage[sizeof(lastMessage) - 1] = '\0';
+}
+#define SET_LAST_MSG(s) setLastMessageP(PSTR(s))
+#else
+void setLastMessage(const char* msg) {
+  if (!msg) {
+    lastMessage[0] = '\0';
+    return;
+  }
+  strncpy(lastMessage, msg, sizeof(lastMessage) - 1);
+  lastMessage[sizeof(lastMessage) - 1] = '\0';
+}
+#define SET_LAST_MSG(s) setLastMessage(s)
+#endif
 
 #if defined(ESP32)
 constexpr size_t SERIAL_BUF_SIZE = 512;
+constexpr size_t PRINTF_BUF_SIZE = 512;
+constexpr size_t JSON_BUF_SIZE   = 448;
+#elif defined(__AVR__)
+constexpr size_t SERIAL_BUF_SIZE = 256;
+constexpr size_t PRINTF_BUF_SIZE = 256;
+constexpr size_t JSON_BUF_SIZE   = 384;
 #else
 constexpr size_t SERIAL_BUF_SIZE = 384;
+constexpr size_t PRINTF_BUF_SIZE = 512;
+constexpr size_t JSON_BUF_SIZE   = 448;
 #endif
+
 char   serialBuf[SERIAL_BUF_SIZE];
 size_t serialLen = 0;
 
 // ================= HOST SERIAL ABSTRACTION =================
-// ESP32 uses UART0 USB-Serial bridge (`Serial`).
+// MKS Gen V1.4 (ATmega2560) and ESP32 use UART0 USB-Serial bridge (`Serial`).
 // BIGTREETECH SKR V1.4 (LPC1768/1769) uses native USB CDC (`UsbSerial`).
 
 void serialWriteRaw(const char* data, size_t len) {
@@ -112,8 +139,39 @@ void serialPrintln(const char* s) {
   serialWriteRaw("\n", 1);
 }
 
+#if defined(__AVR__)
+void serialPrintP(const char* progmemStr) {
+  if (!progmemStr) return;
+  char c;
+  while ((c = static_cast<char>(pgm_read_byte(progmemStr++))) != '\0') {
+    Serial.write(static_cast<uint8_t>(c));
+  }
+}
+
+void serialPrintlnP(const char* progmemStr) {
+  serialPrintP(progmemStr);
+  Serial.write('\n');
+}
+
+void serialPrintfP(const char* progmemFmt, ...) {
+  char buf[PRINTF_BUF_SIZE];
+  va_list args;
+  va_start(args, progmemFmt);
+  const int n = vsnprintf_P(buf, sizeof(buf), progmemFmt, args);
+  va_end(args);
+  if (n <= 0) return;
+  const size_t len = (static_cast<size_t>(n) < sizeof(buf))
+                         ? static_cast<size_t>(n)
+                         : (sizeof(buf) - 1);
+  serialWriteRaw(buf, len);
+}
+
+#define S_PRINT(s)      serialPrintP(PSTR(s))
+#define S_PRINTLN(s)    serialPrintlnP(PSTR(s))
+#define S_PRINTF(f, ...) serialPrintfP(PSTR(f), ##__VA_ARGS__)
+#else
 void serialPrintf(const char* fmt, ...) {
-  char buf[512];
+  char buf[PRINTF_BUF_SIZE];
   va_list args;
   va_start(args, fmt);
   const int n = vsnprintf(buf, sizeof(buf), fmt, args);
@@ -124,6 +182,11 @@ void serialPrintf(const char* fmt, ...) {
                          : (sizeof(buf) - 1);
   serialWriteRaw(buf, len);
 }
+
+#define S_PRINT(s)      serialPrint(s)
+#define S_PRINTLN(s)    serialPrintln(s)
+#define S_PRINTF(f, ...) serialPrintf(f, ##__VA_ARGS__)
+#endif
 
 size_t serialAvailable() {
 #if defined(ARDUINO_ARCH_LPC176X)
@@ -141,8 +204,16 @@ int serialReadByte() {
 #endif
 }
 
-// ================= PARSING HELPERS =================
-// Avoid sscanf("%f") so float parsing works reliably under newlib-nano on LPC176x.
+// ================= PARSING & STRING HELPERS =================
+// Avoid sscanf("%f") so float parsing works reliably across AVR, LPC176x, and ESP32.
+
+inline float parseFloatRaw(const char* s, char** end) {
+#if defined(__AVR__)
+  return static_cast<float>(strtod(s, end));
+#else
+  return strtof(s, end);
+#endif
+}
 
 const char* skipSpaces(const char* p) {
   while (p && *p && isspace(static_cast<unsigned char>(*p))) ++p;
@@ -153,7 +224,7 @@ bool parseFloatToken(const char*& p, float& out) {
   p = skipSpaces(p);
   if (!p || !*p) return false;
   char* end = nullptr;
-  const float v = strtof(p, &end);
+  const float v = parseFloatRaw(p, &end);
   if (end == p || !isfinite(v)) return false;
   p = end;
   out = v;
@@ -171,56 +242,61 @@ bool parseIntToken(const char*& p, int& out) {
   return true;
 }
 
-std::string unescapeText(const char* raw) {
-  std::string out;
-  if (!raw) return out;
-  for (const char* p = raw; *p; ++p) {
-    if (*p == '\\' && *(p + 1) != '\0') {
-      ++p;
-      if (*p == 'n') {
-        out += '\n';
-      } else if (*p == 'r') {
-        out += '\r';
-      } else if (*p == 't') {
-        out += '\t';
+void unescapeTextInto(const char* raw, char* out, size_t outSize) {
+  if (!out || outSize == 0) return;
+  size_t w = 0;
+  if (raw) {
+    for (const char* p = raw; *p && w + 1 < outSize; ++p) {
+      if (*p == '\\' && *(p + 1) != '\0') {
+        ++p;
+        if (*p == 'n') {
+          out[w++] = '\n';
+        } else if (*p == 'r') {
+          out[w++] = '\r';
+        } else if (*p == 't') {
+          out[w++] = '\t';
+        } else {
+          out[w++] = *p;
+        }
       } else {
-        out += *p;
+        out[w++] = *p;
       }
-    } else {
-      out += *p;
     }
   }
-  return out;
+  out[w] = '\0';
 }
 
-std::string escapeJsonStr(const char* s) {
-  std::string out;
-  if (!s) return out;
-  const size_t len = strlen(s);
-  out.reserve(len + 8);
-  for (size_t i = 0; i < len; ++i) {
-    const char c = s[i];
-    if (c == '"' || c == '\\') {
-      out += '\\';
-      out += c;
-    } else if (c == '\n') {
-      out += "\\n";
-    } else if (c == '\r') {
-      out += "\\r";
-    } else if (static_cast<unsigned char>(c) >= 0x20) {
-      out += c;
+void escapeJsonInto(const char* s, char* out, size_t outSize) {
+  if (!out || outSize == 0) return;
+  size_t w = 0;
+  if (s) {
+    for (size_t i = 0; s[i] != '\0' && w + 1 < outSize; ++i) {
+      const char c = s[i];
+      if (c == '"' || c == '\\') {
+        if (w + 2 >= outSize) break;
+        out[w++] = '\\';
+        out[w++] = c;
+      } else if (c == '\n') {
+        if (w + 2 >= outSize) break;
+        out[w++] = '\\';
+        out[w++] = 'n';
+      } else if (c == '\r') {
+        if (w + 2 >= outSize) break;
+        out[w++] = '\\';
+        out[w++] = 'r';
+      } else if (static_cast<unsigned char>(c) >= 0x20) {
+        out[w++] = c;
+      }
     }
   }
-  return out;
-}
-
-std::string escapeJson(const std::string& s) {
-  return escapeJsonStr(s.c_str());
+  out[w] = '\0';
 }
 
 #if defined(ESP32)
 String escapeJson(const String& s) {
-  return String(escapeJsonStr(s.c_str()).c_str());
+  char buf[160];
+  escapeJsonInto(s.c_str(), buf, sizeof(buf));
+  return String(buf);
 }
 #endif
 
@@ -243,17 +319,47 @@ void applySettingsToArm() {
 int formatStatusJson(char* buf, size_t bufSize) {
   const Joints j = arm.currentJoints();
   const Vec2   p = arm.currentPos();
+  char msgEsc[96];
+  escapeJsonInto(lastMessage, msgEsc, sizeof(msgEsc));
+
 #if defined(ESP32)
   const char* wifiModeStr = apMode ? "AP" : "STA";
-  const std::string ipEsc   = escapeJsonStr(activeIp.c_str());
-  const std::string ssidEsc = escapeJsonStr(activeSsid.c_str());
-  const char* hostStr       = Config::MDNS_HOSTNAME;
+  char ipEsc[48];
+  char ssidEsc[80];
+  escapeJsonInto(activeIp.c_str(), ipEsc, sizeof(ipEsc));
+  escapeJsonInto(activeSsid.c_str(), ssidEsc, sizeof(ssidEsc));
+  const char* hostStr = Config::MDNS_HOSTNAME;
 #else
   const char* wifiModeStr = "USB";
-  const std::string ipEsc   = "USB";
-  const std::string ssidEsc = Config::BOARD_NAME;
-  const char* hostStr       = "usb-serial";
+  const char* ipEsc       = "USB";
+  const char* ssidEsc     = Config::BOARD_NAME;
+  const char* hostStr     = "usb-serial";
 #endif
+
+#if defined(__AVR__)
+  return snprintf_P(
+      buf, bufSize,
+      PSTR("{\"x\":%.2f,\"y\":%.2f,\"j1\":%.2f,\"j2\":%.2f,"
+           "\"pen\":%d,\"enabled\":%d,\"homed\":%d,\"sw1\":%d,\"sw2\":%d,"
+           "\"busy\":%d,\"progDone\":%u,\"progTotal\":%u,"
+           "\"board\":\"%s\",\"wifiMode\":\"%s\",\"ip\":\"%s\",\"ssid\":\"%s\",\"host\":\"%s\","
+           "\"msg\":\"%s\"}"),
+      p.x, p.y, j.j1, j.j2,
+      arm.isPenDown() ? 1 : 0,
+      arm.isEnabled() ? 1 : 0,
+      arm.isHomed() ? 1 : 0,
+      arm.isJ1EndstopHit() ? 1 : 0,
+      arm.isJ2EndstopHit() ? 1 : 0,
+      busy ? 1 : 0,
+      static_cast<unsigned>(arm.progressDone()),
+      static_cast<unsigned>(arm.progressTotal()),
+      Config::BOARD_NAME,
+      wifiModeStr,
+      ipEsc,
+      ssidEsc,
+      hostStr,
+      msgEsc);
+#else
   return snprintf(
       buf, bufSize,
       "{\"x\":%.2f,\"y\":%.2f,\"j1\":%.2f,\"j2\":%.2f,"
@@ -272,13 +378,46 @@ int formatStatusJson(char* buf, size_t bufSize) {
       static_cast<unsigned>(arm.progressTotal()),
       Config::BOARD_NAME,
       wifiModeStr,
-      ipEsc.c_str(),
-      ssidEsc.c_str(),
+      ipEsc,
+      ssidEsc,
       hostStr,
-      escapeJson(lastMessage).c_str());
+      msgEsc);
+#endif
 }
 
 int formatConfigJson(char* buf, size_t bufSize) {
+#if defined(__AVR__)
+  return snprintf_P(
+      buf, bufSize,
+      PSTR("{\"penUpUs\":%d,\"penDownUs\":%d,\"penSettleMs\":%u,"
+           "\"drawSpeed\":%.1f,\"travelSpeed\":%.1f,"
+           "\"autoHome\":%d,\"parkAfter\":%d,"
+           "\"l1\":%.1f,\"l2\":%.1f,"
+           "\"j1Min\":%.1f,\"j1Max\":%.1f,\"j2Min\":%.1f,\"j2Max\":%.1f,"
+           "\"j1Home\":%.1f,\"j2Home\":%.1f,"
+           "\"m1Teeth\":%u,\"m2Teeth\":%u,\"microsteps\":%u,"
+           "\"m1Inv\":%d,\"m2Inv\":%d}"),
+      settings.penUpUs,
+      settings.penDownUs,
+      static_cast<unsigned>(settings.penSettleMs),
+      settings.drawSpeedMmS,
+      settings.travelSpeedDegS,
+      settings.autoHome ? 1 : 0,
+      settings.parkAfter ? 1 : 0,
+      settings.link1Mm,
+      settings.link2Mm,
+      settings.j1MinDeg,
+      settings.j1MaxDeg,
+      settings.j2MinDeg,
+      settings.j2MaxDeg,
+      settings.j1HomeDeg,
+      settings.j2HomeDeg,
+      static_cast<unsigned>(settings.m1Teeth),
+      static_cast<unsigned>(settings.m2Teeth),
+      static_cast<unsigned>(settings.microsteps),
+      settings.m1InvertDir ? 1 : 0,
+      settings.m2InvertDir ? 1 : 0);
+#else
   return snprintf(
       buf, bufSize,
       "{\"penUpUs\":%d,\"penDownUs\":%d,\"penSettleMs\":%u,"
@@ -309,6 +448,7 @@ int formatConfigJson(char* buf, size_t bufSize) {
       static_cast<unsigned>(settings.microsteps),
       settings.m1InvertDir ? 1 : 0,
       settings.m2InvertDir ? 1 : 0);
+#endif
 }
 
 void printStatus() {
@@ -319,7 +459,7 @@ void printStatus() {
 #else
   const char* ipStr = "USB";
 #endif
-  serialPrintf(
+  S_PRINTF(
       "XY=(%.2f, %.2f) J1=%.2f J2=%.2f PEN=%s MOTORS=%s HOMED=%d SW1=%d SW2=%d STATE=%s BOARD=%s IP=%s MSG=%s\n",
       p.x, p.y, j.j1, j.j2,
       arm.isPenDown() ? "DOWN" : "UP",
@@ -330,61 +470,72 @@ void printStatus() {
       busy ? "BUSY" : "IDLE",
       Config::BOARD_NAME,
       ipStr,
-      lastMessage.c_str());
+      lastMessage);
 }
 
 void printStatusJson() {
-  char buf[448];
+  char buf[JSON_BUF_SIZE];
   formatStatusJson(buf, sizeof(buf));
-  serialPrint("JSON:");
+  S_PRINT("JSON:");
   serialPrintln(buf);
 }
 
 void printConfigJson() {
-  char buf[448];
+  char buf[JSON_BUF_SIZE];
   formatConfigJson(buf, sizeof(buf));
-  serialPrint("JSON:");
+  S_PRINT("JSON:");
   serialPrintln(buf);
 }
 
 void printHelp() {
-  serialPrintln("Commands:");
-  serialPrintln("  PING                                  Check connection (replies PONG)");
-  serialPrintln("  BOARD                                 Show firmware target board");
-  serialPrintln("  HOME [J1|J2]                          Home J1 & J2 (or one joint) (G28)");
-  serialPrintln("  PARK                                  Lift pen and move arm to park pose");
-  serialPrintln("  WRITE <x> <y> <h> <text>              Write text at (x,y), char height h (mm)");
-  serialPrintln("  WRITEEX <x> <y> <h> <a> <ah> <pk> <t> Write text with angle, autoHome, parkAfter");
-  serialPrintln("  TEXT <text>                           Write text at default position/height");
-  serialPrintln("  MOVE <x> <y>                          Pen up + move to (x,y)");
-  serialPrintln("  LINE <x> <y>                          Pen down + draw straight line to (x,y)");
-  serialPrintln("  JOG <dx> <dy>                         Pen up + relative move (dx,dy)");
-  serialPrintln("  JOINTS <j1> <j2>                      Move J1 and J2 directly (deg)");
-  serialPrintln("  PEN UP|DOWN | PENTEST <us>            Raise/lower pen or test raw servo pulse");
-  serialPrintln("  PATH BEGIN|POLY|PT|PTS|RUN|CLEAR      Upload and draw multi-stroke polylines");
-  serialPrintln("  ZERO [j1 j2]                          Set current pose as (-90,0) or (j1,j2)");
-  serialPrintln("  GEOM [l1 l2]                          Show or set link lengths L1 L2 (mm)");
-  serialPrintln("  CONFIG [JSON] | CONFIG SET k=v ...    Read or update runtime settings");
-  serialPrintln("  ENABLE | DISABLE                      Enable or release stepper drivers (M17/M18)");
+  S_PRINTLN("Commands:");
+  S_PRINTLN("  PING                                  Check connection (replies PONG)");
+  S_PRINTLN("  BOARD                                 Show firmware target board");
+  S_PRINTLN("  HOME [J1|J2]                          Home J1 & J2 (or one joint) (G28)");
+  S_PRINTLN("  PARK                                  Lift pen and move arm to park pose");
+  S_PRINTLN("  WRITE <x> <y> <h> <text>              Write text at (x,y), char height h (mm)");
+  S_PRINTLN("  WRITEEX <x> <y> <h> <a> <ah> <pk> <t> Write text with angle, autoHome, parkAfter");
+  S_PRINTLN("  TEXT <text>                           Write text at default position/height");
+  S_PRINTLN("  MOVE <x> <y>                          Pen up + move to (x,y)");
+  S_PRINTLN("  LINE <x> <y>                          Pen down + draw straight line to (x,y)");
+  S_PRINTLN("  JOG <dx> <dy>                         Pen up + relative move (dx,dy)");
+  S_PRINTLN("  JOINTS <j1> <j2>                      Move J1 and J2 directly (deg)");
+  S_PRINTLN("  PEN UP|DOWN | PENTEST <us>            Raise/lower pen or test raw servo pulse");
+  S_PRINTLN("  PATH BEGIN|POLY|PT|PTS|RUN|CLEAR      Upload and draw multi-stroke polylines");
+  S_PRINTLN("  ZERO [j1 j2]                          Set current pose as (-90,0) or (j1,j2)");
+  S_PRINTLN("  GEOM [l1 l2]                          Show or set link lengths L1 L2 (mm)");
+  S_PRINTLN("  CONFIG [JSON] | CONFIG SET k=v ...    Read or update runtime settings");
+  S_PRINTLN("  ENABLE | DISABLE                      Enable or release stepper drivers (M17/M18)");
 #if defined(ESP32)
-  serialPrintln("  WIFI <ssid> <pass> | WIFI CLEAR | IP  Configure or inspect Wi-Fi");
+  S_PRINTLN("  WIFI <ssid> <pass> | WIFI CLEAR | IP  Configure or inspect Wi-Fi");
 #endif
-  serialPrintln("  G0/G1 X.. Y.. / G28 / M3 / M5         Basic G-code support");
-  serialPrintln("  STATUS [JSON] | STOP | HELP");
+  S_PRINTLN("  G0/G1 X.. Y.. / G28 / M3 / M5         Basic G-code support");
+  S_PRINTLN("  STATUS [JSON] | STOP | HELP");
 }
 
-bool queueJob(Job&& job, const char* label) {
-  if (busy || pendingJob.type != Job::Type::None) return false;
-  pendingJob  = std::move(job);
-  lastMessage = label;
-  return true;
+bool isJobBusy() {
+  return busy || pendingJob.type != Job::Type::None;
+}
+
+void resetPendingJob() {
+  pendingJob.type      = Job::Type::None;
+  pendingJob.a         = 0.0f;
+  pendingJob.b         = 0.0f;
+  pendingJob.height    = Config::DEFAULT_CHAR_HEIGHT;
+  pendingJob.angle     = 0.0f;
+  pendingJob.flag      = false;
+  pendingJob.autoHome  = false;
+  pendingJob.parkAfter = false;
+  pendingJob.text[0]   = '\0';
 }
 
 void triggerStop() {
   arm.requestStop();
-  pendingJob.type = Job::Type::None;
-  pendingJob.paths.clear();
-  lastMessage     = "Stopped";
+  if (!busy) {
+    pendingJob.type = Job::Type::None;
+    pathBuf.clear();
+  }
+  SET_LAST_MSG("Stopped");
 }
 
 bool parseGCodeCoord(const char* s, char axis, float& out) {
@@ -393,7 +544,7 @@ bool parseGCodeCoord(const char* s, char axis, float& out) {
     if (toupper(static_cast<unsigned char>(*p)) == upper &&
         (p == s || isspace(static_cast<unsigned char>(*(p - 1))))) {
       char* end = nullptr;
-      const float val = strtof(p + 1, &end);
+      const float val = parseFloatRaw(p + 1, &end);
       if (end != p + 1 && isfinite(val)) {
         out = val;
         return true;
@@ -403,24 +554,22 @@ bool parseGCodeCoord(const char* s, char axis, float& out) {
   return false;
 }
 
-// Append semicolon-separated "x,y;x2,y2" points into a single polyline
-bool appendPointList(const char* p, std::vector<Vec2>& poly, size_t& totalPts) {
+// Append semicolon-separated "x,y;x2,y2" points into the active polyline in pathBuf
+bool appendPointList(const char* p, PathBuffer& buf) {
   while (p && *p) {
     while (*p && (*p == ' ' || *p == '\t' || *p == ';')) ++p;
     if (!*p) break;
 
     char* endX = nullptr;
-    const float x = strtof(p, &endX);
+    const float x = parseFloatRaw(p, &endX);
     if (endX == p || *endX != ',') return false;
 
     char* endY = nullptr;
-    const float y = strtof(endX + 1, &endY);
+    const float y = parseFloatRaw(endX + 1, &endY);
     if (endY == endX + 1) return false;
     if (!isfinite(x) || !isfinite(y)) return false;
 
-    if (totalPts + 1 > Config::MAX_PATH_POINTS) return false;
-    poly.push_back({x, y});
-    ++totalPts;
+    if (!buf.addPoint({x, y})) return false;
 
     p = endY;
     while (*p == ' ' || *p == '\t') ++p;
@@ -431,13 +580,12 @@ bool appendPointList(const char* p, std::vector<Vec2>& poly, size_t& totalPts) {
 
 #if defined(ESP32)
 // Parse polylines formatted as: "x1,y1;x2,y2;x3,y3|x4,y4;x5,y5"
-bool parsePaths(const String& raw, std::vector<std::vector<Vec2>>& out) {
+bool parsePaths(const String& raw, PathBuffer& out) {
   out.clear();
   const char* p = raw.c_str();
-  size_t totalPts = 0;
 
   while (*p) {
-    std::vector<Vec2> poly;
+    bool started = false;
     while (*p && *p != '|') {
       while (*p && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ';')) {
         ++p;
@@ -445,22 +593,23 @@ bool parsePaths(const String& raw, std::vector<std::vector<Vec2>>& out) {
       if (!*p || *p == '|') break;
 
       char* endX = nullptr;
-      const float x = strtof(p, &endX);
+      const float x = parseFloatRaw(p, &endX);
       if (endX == p || *endX != ',') return false;
 
       char* endY = nullptr;
-      const float y = strtof(endX + 1, &endY);
+      const float y = parseFloatRaw(endX + 1, &endY);
       if (endY == endX + 1) return false;
       if (!isfinite(x) || !isfinite(y)) return false;
 
-      if (++totalPts > Config::MAX_PATH_POINTS) return false;
-      poly.push_back({x, y});
+      if (!started) {
+        if (!out.startPoly()) return false;
+        started = true;
+      }
+      if (!out.addPoint({x, y})) return false;
+
       p = endY;
       while (*p == ' ' || *p == '\t') ++p;
       if (*p == ';') ++p;
-    }
-    if (!poly.empty()) {
-      out.push_back(std::move(poly));
     }
     if (*p == '|') ++p;
   }
@@ -486,11 +635,11 @@ bool applyConfigPair(const char* key, const char* val) {
     return end != val;
   }
   if (strcasecmp(key, "drawSpeed") == 0) {
-    settings.drawSpeedMmS = strtof(val, &end);
+    settings.drawSpeedMmS = parseFloatRaw(val, &end);
     return end != val && isfinite(settings.drawSpeedMmS);
   }
   if (strcasecmp(key, "travelSpeed") == 0) {
-    settings.travelSpeedDegS = strtof(val, &end);
+    settings.travelSpeedDegS = parseFloatRaw(val, &end);
     return end != val && isfinite(settings.travelSpeedDegS);
   }
   if (strcasecmp(key, "autoHome") == 0) {
@@ -502,35 +651,35 @@ bool applyConfigPair(const char* key, const char* val) {
     return end != val;
   }
   if (strcasecmp(key, "l1") == 0) {
-    settings.link1Mm = strtof(val, &end);
+    settings.link1Mm = parseFloatRaw(val, &end);
     return end != val && isfinite(settings.link1Mm);
   }
   if (strcasecmp(key, "l2") == 0) {
-    settings.link2Mm = strtof(val, &end);
+    settings.link2Mm = parseFloatRaw(val, &end);
     return end != val && isfinite(settings.link2Mm);
   }
   if (strcasecmp(key, "j1Min") == 0) {
-    settings.j1MinDeg = strtof(val, &end);
+    settings.j1MinDeg = parseFloatRaw(val, &end);
     return end != val && isfinite(settings.j1MinDeg);
   }
   if (strcasecmp(key, "j1Max") == 0) {
-    settings.j1MaxDeg = strtof(val, &end);
+    settings.j1MaxDeg = parseFloatRaw(val, &end);
     return end != val && isfinite(settings.j1MaxDeg);
   }
   if (strcasecmp(key, "j2Min") == 0) {
-    settings.j2MinDeg = strtof(val, &end);
+    settings.j2MinDeg = parseFloatRaw(val, &end);
     return end != val && isfinite(settings.j2MinDeg);
   }
   if (strcasecmp(key, "j2Max") == 0) {
-    settings.j2MaxDeg = strtof(val, &end);
+    settings.j2MaxDeg = parseFloatRaw(val, &end);
     return end != val && isfinite(settings.j2MaxDeg);
   }
   if (strcasecmp(key, "j1Home") == 0) {
-    settings.j1HomeDeg = strtof(val, &end);
+    settings.j1HomeDeg = parseFloatRaw(val, &end);
     return end != val && isfinite(settings.j1HomeDeg);
   }
   if (strcasecmp(key, "j2Home") == 0) {
-    settings.j2HomeDeg = strtof(val, &end);
+    settings.j2HomeDeg = parseFloatRaw(val, &end);
     return end != val && isfinite(settings.j2HomeDeg);
   }
   if (strcasecmp(key, "m1Teeth") == 0) {
@@ -577,15 +726,15 @@ void handleSerialLine(char* line) {
   // Immediate commands (always allowed, even while busy)
   if (strcmp(cmd, "STOP") == 0 || strcmp(cmd, "!") == 0) {
     triggerStop();
-    serialPrintln("OK: Stopped");
+    S_PRINTLN("OK: Stopped");
     return;
   }
   if (strcmp(cmd, "PING") == 0) {
-    serialPrintln("PONG");
+    S_PRINTLN("PONG");
     return;
   }
   if (strcmp(cmd, "BOARD") == 0) {
-    serialPrintf("BOARD=%s\n", Config::BOARD_NAME);
+    S_PRINTF("BOARD=%s\n", Config::BOARD_NAME);
     return;
   }
   if (strcmp(cmd, "STATUSJ") == 0) {
@@ -610,17 +759,17 @@ void handleSerialLine(char* line) {
   }
 #if defined(ESP32)
   if (strcmp(cmd, "IP") == 0) {
-    serialPrintf("MODE=%s SSID=%s URL=http://%s/ MDNS=http://%s.local/\n",
-                 apMode ? "AP" : "STA",
-                 activeSsid.c_str(),
-                 activeIp.c_str(),
-                 Config::MDNS_HOSTNAME);
+    S_PRINTF("MODE=%s SSID=%s URL=http://%s/ MDNS=http://%s.local/\n",
+             apMode ? "AP" : "STA",
+             activeSsid.c_str(),
+             activeIp.c_str(),
+             Config::MDNS_HOSTNAME);
     return;
   }
 #endif
 
-  if (busy || pendingJob.type != Job::Type::None) {
-    serialPrintln("ERR: Busy (send STOP to abort)");
+  if (isJobBusy()) {
+    S_PRINTLN("ERR: Busy (send STOP to abort)");
     return;
   }
 
@@ -637,27 +786,27 @@ void handleSerialLine(char* line) {
         if (*p) *p++ = '\0';
         char* eq = strchr(tok, '=');
         if (!eq) {
-          serialPrintf("ERR: Invalid config token '%s' (expected key=value)\n", tok);
+          S_PRINTF("ERR: Invalid config token '%s' (expected key=value)\n", tok);
           return;
         }
         *eq = '\0';
         if (!applyConfigPair(tok, eq + 1)) {
-          serialPrintf("ERR: Unknown or invalid config key '%s'\n", tok);
+          S_PRINTF("ERR: Unknown or invalid config key '%s'\n", tok);
           return;
         }
         ++applied;
       }
       if (applied == 0) {
-        serialPrintln("ERR: Usage: CONFIG SET key=value ...");
+        S_PRINTLN("ERR: Usage: CONFIG SET key=value ...");
         return;
       }
       settings.saveMotionAndPen();
       applySettingsToArm();
-      lastMessage = "Settings saved";
-      serialPrintln("OK: Settings saved");
+      SET_LAST_MSG("Settings saved");
+      S_PRINTLN("OK: Settings saved");
       return;
     }
-    serialPrintln("ERR: Usage: CONFIG [JSON]  or  CONFIG SET key=value ...");
+    S_PRINTLN("ERR: Usage: CONFIG [JSON]  or  CONFIG SET key=value ...");
     return;
   }
 
@@ -665,11 +814,11 @@ void handleSerialLine(char* line) {
     const char* p = args;
     int us = 0;
     if (!parseIntToken(p, us) || us < 500 || us > 2500) {
-      serialPrintln("ERR: Usage: PENTEST <500..2500>");
+      S_PRINTLN("ERR: Usage: PENTEST <500..2500>");
       return;
     }
     arm.setPenPulseRaw(us);
-    serialPrintf("OK: Pen pulse %d us\n", us);
+    S_PRINTF("OK: Pen pulse %d us\n", us);
     return;
   }
 
@@ -677,62 +826,61 @@ void handleSerialLine(char* line) {
   if (strcmp(cmd, "WIFI") == 0) {
     if (strcasecmp(args, "CLEAR") == 0) {
       settings.clearWiFi();
-      serialPrintln("OK: Wi-Fi cleared, rebooting into AP mode...");
+      S_PRINTLN("OK: Wi-Fi cleared, rebooting into AP mode...");
       pendingRebootAt = millis() + 500;
       return;
     }
     char* sep = strchr(args, ' ');
     if (!sep) {
-      serialPrintln("ERR: Usage: WIFI <ssid> <pass>  or  WIFI CLEAR");
+      S_PRINTLN("ERR: Usage: WIFI <ssid> <pass>  or  WIFI CLEAR");
       return;
     }
     *sep = '\0';
     char* pass = sep + 1;
     while (*pass == ' ') ++pass;
     settings.saveWiFi(String(args), String(pass));
-    serialPrintf("OK: Saved Wi-Fi SSID '%s', rebooting...\n", args);
+    S_PRINTF("OK: Saved Wi-Fi SSID '%s', rebooting...\n", args);
     pendingRebootAt = millis() + 500;
     return;
   }
 #endif
 
   if (strcmp(cmd, "HOME") == 0 || strcmp(cmd, "G28") == 0) {
-    Job job;
-    const char* label = "Homing J1 & J2";
+    resetPendingJob();
     if (strcasecmp(args, "J1") == 0) {
-      job.type = Job::Type::HomeJ1;
-      label    = "Homing J1";
+      pendingJob.type = Job::Type::HomeJ1;
+      SET_LAST_MSG("Homing J1");
     } else if (strcasecmp(args, "J2") == 0) {
-      job.type = Job::Type::HomeJ2;
-      label    = "Homing J2";
+      pendingJob.type = Job::Type::HomeJ2;
+      SET_LAST_MSG("Homing J2");
     } else if (*args == '\0') {
-      job.type = Job::Type::HomeAll;
+      pendingJob.type = Job::Type::HomeAll;
+      SET_LAST_MSG("Homing J1 & J2");
     } else {
-      serialPrintln("ERR: Usage: HOME [J1|J2]");
+      S_PRINTLN("ERR: Usage: HOME [J1|J2]");
       return;
     }
-    queueJob(std::move(job), label);
-    serialPrintf("QUEUED: %s\n", label);
+    S_PRINTF("QUEUED: %s\n", lastMessage);
     return;
   }
   if (strcmp(cmd, "PARK") == 0) {
-    Job job;
-    job.type = Job::Type::Park;
-    queueJob(std::move(job), "Parking arm");
-    serialPrintln("QUEUED: Parking arm");
+    resetPendingJob();
+    pendingJob.type = Job::Type::Park;
+    SET_LAST_MSG("Parking arm");
+    S_PRINTLN("QUEUED: Parking arm");
     return;
   }
   if (strcmp(cmd, "ENABLE") == 0 || strcmp(cmd, "M17") == 0) {
     arm.setEnabled(true);
-    lastMessage = "Motors enabled";
-    serialPrintln("OK: Motors enabled");
+    SET_LAST_MSG("Motors enabled");
+    S_PRINTLN("OK: Motors enabled");
     return;
   }
   if (strcmp(cmd, "DISABLE") == 0 || strcmp(cmd, "M18") == 0 ||
       strcmp(cmd, "M84") == 0) {
     arm.setEnabled(false);
-    lastMessage = "Motors disabled";
-    serialPrintln("OK: Motors disabled");
+    SET_LAST_MSG("Motors disabled");
+    S_PRINTLN("OK: Motors disabled");
     return;
   }
   if (strcmp(cmd, "ZERO") == 0) {
@@ -741,15 +889,15 @@ void handleSerialLine(char* line) {
     if (*args) {
       const char* p = args;
       if (!parseFloatToken(p, j1) || !parseFloatToken(p, j2)) {
-        serialPrintln("ERR: Usage: ZERO [j1 j2]");
+        S_PRINTLN("ERR: Usage: ZERO [j1 j2]");
         return;
       }
     }
     if (arm.setZero(j1, j2)) {
-      lastMessage = "Zeroed";
-      serialPrintln("OK: Zeroed");
+      SET_LAST_MSG("Zeroed");
+      S_PRINTLN("OK: Zeroed");
     } else {
-      serialPrintln("ERR: Zero angles out of limits");
+      S_PRINTLN("ERR: Zero angles out of limits");
     }
     return;
   }
@@ -765,58 +913,64 @@ void handleSerialLine(char* line) {
     } else if (strcasecmp(args, "UP") == 0 || strcmp(args, "0") == 0) {
       down = false;
     } else {
-      serialPrintln("ERR: Usage: PEN UP|DOWN");
+      S_PRINTLN("ERR: Usage: PEN UP|DOWN");
       return;
     }
-    Job job;
-    job.type = Job::Type::Pen;
-    job.flag = down;
-    const char* label = down ? "Pen down" : "Pen up";
-    queueJob(std::move(job), label);
-    serialPrintf("QUEUED: %s\n", label);
+    resetPendingJob();
+    pendingJob.type = Job::Type::Pen;
+    pendingJob.flag = down;
+    if (down) {
+      SET_LAST_MSG("Pen down");
+    } else {
+      SET_LAST_MSG("Pen up");
+    }
+    S_PRINTF("QUEUED: %s\n", lastMessage);
     return;
   }
   if (strcmp(cmd, "MOVE") == 0 || strcmp(cmd, "LINE") == 0) {
     const char* p = args;
     float x = 0.0f, y = 0.0f;
     if (!parseFloatToken(p, x) || !parseFloatToken(p, y)) {
-      serialPrintln("ERR: Usage: MOVE|LINE <x> <y>");
+      S_PRINTLN("ERR: Usage: MOVE|LINE <x> <y>");
       return;
     }
     Joints j{};
     if (!Kinematics::inverse({x, y}, arm.currentJoints(), j)) {
-      serialPrintln("ERR: Target unreachable");
+      S_PRINTLN("ERR: Target unreachable");
       return;
     }
-    Job job;
-    job.type = (cmd[0] == 'M') ? Job::Type::Travel : Job::Type::DrawLine;
-    job.a = x;
-    job.b = y;
-    const char* label = (cmd[0] == 'M') ? "Moving" : "Drawing line";
-    queueJob(std::move(job), label);
-    serialPrintf("QUEUED: %s\n", label);
+    resetPendingJob();
+    pendingJob.type = (cmd[0] == 'M') ? Job::Type::Travel : Job::Type::DrawLine;
+    pendingJob.a = x;
+    pendingJob.b = y;
+    if (cmd[0] == 'M') {
+      SET_LAST_MSG("Moving");
+    } else {
+      SET_LAST_MSG("Drawing line");
+    }
+    S_PRINTF("QUEUED: %s\n", lastMessage);
     return;
   }
   if (strcmp(cmd, "JOG") == 0) {
     const char* p = args;
     float dx = 0.0f, dy = 0.0f;
     if (!parseFloatToken(p, dx) || !parseFloatToken(p, dy)) {
-      serialPrintln("ERR: Usage: JOG <dx> <dy>");
+      S_PRINTLN("ERR: Usage: JOG <dx> <dy>");
       return;
     }
     const Vec2 cur = arm.currentPos();
     const Vec2 target{cur.x + dx, cur.y + dy};
     Joints j{};
     if (!Kinematics::inverse(target, arm.currentJoints(), j)) {
-      serialPrintln("ERR: Jog target unreachable");
+      S_PRINTLN("ERR: Jog target unreachable");
       return;
     }
-    Job job;
-    job.type = Job::Type::Travel;
-    job.a = target.x;
-    job.b = target.y;
-    queueJob(std::move(job), "Jogging");
-    serialPrintln("QUEUED: Jogging");
+    resetPendingJob();
+    pendingJob.type = Job::Type::Travel;
+    pendingJob.a = target.x;
+    pendingJob.b = target.y;
+    SET_LAST_MSG("Jogging");
+    S_PRINTLN("QUEUED: Jogging");
     return;
   }
   if (strcmp(cmd, "G0") == 0 || strcmp(cmd, "G00") == 0 ||
@@ -825,84 +979,87 @@ void handleSerialLine(char* line) {
     const bool hasX = parseGCodeCoord(args, 'X', target.x);
     const bool hasY = parseGCodeCoord(args, 'Y', target.y);
     if (!hasX && !hasY) {
-      serialPrintln("ERR: Missing X/Y");
+      S_PRINTLN("ERR: Missing X/Y");
       return;
     }
     Joints j{};
     if (!Kinematics::inverse(target, arm.currentJoints(), j)) {
-      serialPrintln("ERR: Target unreachable");
+      S_PRINTLN("ERR: Target unreachable");
       return;
     }
     const bool isDraw = (cmd[1] == '1' || (cmd[1] == '0' && cmd[2] == '1'));
-    Job job;
-    job.type = isDraw ? Job::Type::DrawLine : Job::Type::Travel;
-    job.a = target.x;
-    job.b = target.y;
-    const char* label = isDraw ? "G1 draw" : "G0 travel";
-    queueJob(std::move(job), label);
-    serialPrintf("QUEUED: %s\n", label);
+    resetPendingJob();
+    pendingJob.type = isDraw ? Job::Type::DrawLine : Job::Type::Travel;
+    pendingJob.a = target.x;
+    pendingJob.b = target.y;
+    if (isDraw) {
+      SET_LAST_MSG("G1 draw");
+    } else {
+      SET_LAST_MSG("G0 travel");
+    }
+    S_PRINTF("QUEUED: %s\n", lastMessage);
     return;
   }
   if (strcmp(cmd, "JOINTS") == 0) {
     const char* p = args;
     float j1 = 0.0f, j2 = 0.0f;
     if (!parseFloatToken(p, j1) || !parseFloatToken(p, j2)) {
-      serialPrintln("ERR: Usage: JOINTS <j1> <j2>");
+      S_PRINTLN("ERR: Usage: JOINTS <j1> <j2>");
       return;
     }
     if (!Kinematics::jointsInLimits({j1, j2})) {
-      serialPrintln("ERR: Joint angle out of limits");
+      S_PRINTLN("ERR: Joint angle out of limits");
       return;
     }
-    Job job;
-    job.type = Job::Type::Joints;
-    job.a = j1;
-    job.b = j2;
-    queueJob(std::move(job), "Moving joints");
-    serialPrintln("QUEUED: Moving joints");
+    resetPendingJob();
+    pendingJob.type = Job::Type::Joints;
+    pendingJob.a = j1;
+    pendingJob.b = j2;
+    SET_LAST_MSG("Moving joints");
+    S_PRINTLN("QUEUED: Moving joints");
     return;
   }
   if (strcmp(cmd, "TEXT") == 0) {
     if (!*args) {
-      serialPrintln("ERR: Usage: TEXT <message>");
+      S_PRINTLN("ERR: Usage: TEXT <message>");
       return;
     }
-    Job job;
-    job.type      = Job::Type::WriteText;
-    job.a         = Config::DEFAULT_TEXT_X;
-    job.b         = Config::DEFAULT_TEXT_Y;
-    job.height    = Config::DEFAULT_CHAR_HEIGHT;
-    job.angle     = 0.0f;
-    job.autoHome  = settings.autoHome;
-    job.parkAfter = settings.parkAfter;
-    job.text      = unescapeText(args);
-    queueJob(std::move(job), "Writing text");
-    serialPrintln("QUEUED: Writing text");
+    resetPendingJob();
+    pendingJob.type      = Job::Type::WriteText;
+    pendingJob.a         = Config::DEFAULT_TEXT_X;
+    pendingJob.b         = Config::DEFAULT_TEXT_Y;
+    pendingJob.height    = Config::DEFAULT_CHAR_HEIGHT;
+    pendingJob.angle     = 0.0f;
+    pendingJob.autoHome  = settings.autoHome;
+    pendingJob.parkAfter = settings.parkAfter;
+    unescapeTextInto(args, pendingJob.text, sizeof(pendingJob.text));
+    SET_LAST_MSG("Writing text");
+    S_PRINTLN("QUEUED: Writing text");
     return;
   }
   if (strcmp(cmd, "WRITE") == 0) {
     const char* p = args;
     float x = 0.0f, y = 0.0f, h = 0.0f;
     if (!parseFloatToken(p, x) || !parseFloatToken(p, y) || !parseFloatToken(p, h)) {
-      serialPrintln("ERR: Usage: WRITE <x> <y> <height> <text>");
+      S_PRINTLN("ERR: Usage: WRITE <x> <y> <height> <text>");
       return;
     }
     p = skipSpaces(p);
     if (!*p) {
-      serialPrintln("ERR: Usage: WRITE <x> <y> <height> <text>");
+      S_PRINTLN("ERR: Usage: WRITE <x> <y> <height> <text>");
       return;
     }
-    Job job;
-    job.type      = Job::Type::WriteText;
-    job.a         = x;
-    job.b         = y;
-    job.height    = h;
-    job.angle     = 0.0f;
-    job.autoHome  = settings.autoHome;
-    job.parkAfter = settings.parkAfter;
-    job.text      = unescapeText(p);
-    queueJob(std::move(job), "Writing text");
-    serialPrintln("QUEUED: Writing text");
+    resetPendingJob();
+    pendingJob.type      = Job::Type::WriteText;
+    pendingJob.a         = x;
+    pendingJob.b         = y;
+    pendingJob.height    = h;
+    pendingJob.angle     = 0.0f;
+    pendingJob.autoHome  = settings.autoHome;
+    pendingJob.parkAfter = settings.parkAfter;
+    unescapeTextInto(p, pendingJob.text, sizeof(pendingJob.text));
+    SET_LAST_MSG("Writing text");
+    S_PRINTLN("QUEUED: Writing text");
     return;
   }
   if (strcmp(cmd, "WRITEEX") == 0) {
@@ -912,25 +1069,25 @@ void handleSerialLine(char* line) {
     if (!parseFloatToken(p, x) || !parseFloatToken(p, y) ||
         !parseFloatToken(p, h) || !parseFloatToken(p, angle) ||
         !parseIntToken(p, ah) || !parseIntToken(p, pk)) {
-      serialPrintln("ERR: Usage: WRITEEX <x> <y> <h> <angle> <autoHome 0|1> <parkAfter 0|1> <text>");
+      S_PRINTLN("ERR: Usage: WRITEEX <x> <y> <h> <angle> <autoHome 0|1> <parkAfter 0|1> <text>");
       return;
     }
     p = skipSpaces(p);
     if (!*p) {
-      serialPrintln("ERR: Text is empty");
+      S_PRINTLN("ERR: Text is empty");
       return;
     }
-    Job job;
-    job.type      = Job::Type::WriteText;
-    job.a         = x;
-    job.b         = y;
-    job.height    = h;
-    job.angle     = angle;
-    job.autoHome  = (ah != 0);
-    job.parkAfter = (pk != 0);
-    job.text      = unescapeText(p);
-    queueJob(std::move(job), "Writing text");
-    serialPrintln("QUEUED: Writing text");
+    resetPendingJob();
+    pendingJob.type      = Job::Type::WriteText;
+    pendingJob.a         = x;
+    pendingJob.b         = y;
+    pendingJob.height    = h;
+    pendingJob.angle     = angle;
+    pendingJob.autoHome  = (ah != 0);
+    pendingJob.parkAfter = (pk != 0);
+    unescapeTextInto(p, pendingJob.text, sizeof(pendingJob.text));
+    SET_LAST_MSG("Writing text");
+    S_PRINTLN("QUEUED: Writing text");
     return;
   }
   if (strcmp(cmd, "PATH") == 0) {
@@ -944,44 +1101,46 @@ void handleSerialLine(char* line) {
     const char* rest = skipSpaces(args + si);
 
     if (strcmp(sub, "BEGIN") == 0 || strcmp(sub, "CLEAR") == 0) {
-      stagedPaths.clear();
-      stagedPointCount = 0;
-      serialPrintln("OK: Path buffer cleared");
+      pathBuf.clear();
+      S_PRINTLN("OK: Path buffer cleared");
       return;
     }
     if (strcmp(sub, "POLY") == 0) {
-      stagedPaths.emplace_back();
-      serialPrintln("OK: Polyline started");
+      if (!pathBuf.startPoly()) {
+        S_PRINTLN("ERR: Polyline limit reached");
+        return;
+      }
+      S_PRINTLN("OK: Polyline started");
       return;
     }
     if (strcmp(sub, "PT") == 0) {
       float x = 0.0f, y = 0.0f;
       if (!parseFloatToken(rest, x) || !parseFloatToken(rest, y)) {
-        serialPrintln("ERR: Usage: PATH PT <x> <y>");
+        S_PRINTLN("ERR: Usage: PATH PT <x> <y>");
         return;
       }
-      if (stagedPointCount + 1 > Config::MAX_PATH_POINTS) {
-        serialPrintln("ERR: Path point limit reached");
+      if (!pathBuf.addPoint({x, y})) {
+        S_PRINTLN("ERR: Path point limit reached");
         return;
       }
-      if (stagedPaths.empty()) stagedPaths.emplace_back();
-      stagedPaths.back().push_back({x, y});
-      ++stagedPointCount;
-      serialPrintln("OK");
+      S_PRINTLN("OK");
       return;
     }
     if (strcmp(sub, "PTS") == 0) {
-      if (stagedPaths.empty()) stagedPaths.emplace_back();
-      if (!appendPointList(rest, stagedPaths.back(), stagedPointCount)) {
-        serialPrintln("ERR: Invalid points or point limit reached");
+      if (pathBuf.polyCount == 0 && !pathBuf.startPoly()) {
+        S_PRINTLN("ERR: Polyline limit reached");
         return;
       }
-      serialPrintln("OK");
+      if (!appendPointList(rest, pathBuf)) {
+        S_PRINTLN("ERR: Invalid points or point limit reached");
+        return;
+      }
+      S_PRINTLN("OK");
       return;
     }
     if (strcmp(sub, "RUN") == 0) {
-      if (stagedPointCount == 0) {
-        serialPrintln("ERR: Path buffer is empty");
+      if (pathBuf.empty()) {
+        S_PRINTLN("ERR: Path buffer is empty");
         return;
       }
       int ah = settings.autoHome ? 1 : 0;
@@ -991,24 +1150,21 @@ void handleSerialLine(char* line) {
           parseIntToken(rest, pk);
         }
       }
-      Job job;
-      job.type      = Job::Type::DrawPaths;
-      job.autoHome  = (ah != 0);
-      job.parkAfter = (pk != 0);
-      job.paths     = std::move(stagedPaths);
-      stagedPaths.clear();
-      stagedPointCount = 0;
-      queueJob(std::move(job), "Drawing sketch");
-      serialPrintln("QUEUED: Drawing sketch");
+      resetPendingJob();
+      pendingJob.type      = Job::Type::DrawPaths;
+      pendingJob.autoHome  = (ah != 0);
+      pendingJob.parkAfter = (pk != 0);
+      SET_LAST_MSG("Drawing sketch");
+      S_PRINTLN("QUEUED: Drawing sketch");
       return;
     }
-    serialPrintln("ERR: Usage: PATH BEGIN|POLY|PT|PTS|RUN|CLEAR");
+    S_PRINTLN("ERR: Usage: PATH BEGIN|POLY|PT|PTS|RUN|CLEAR");
     return;
   }
 
   if (strcmp(cmd, "GEOM") == 0) {
     if (args[0] == '\0') {
-      serialPrintf(
+      S_PRINTF(
           "GEOM L1=%.1f L2=%.1f J1=[%.1f..%.1f] J2=[%.1f..%.1f] HOME=(%.1f,%.1f) M1=%uT M2=%uT MS=%u INV=(%d,%d)\n",
           settings.link1Mm, settings.link2Mm,
           settings.j1MinDeg, settings.j1MaxDeg,
@@ -1023,18 +1179,18 @@ void handleSerialLine(char* line) {
     const char* p = args;
     float l1 = 0.0f, l2 = 0.0f;
     if (!parseFloatToken(p, l1) || !parseFloatToken(p, l2)) {
-      serialPrintln("ERR: Usage: GEOM [l1_mm l2_mm]");
+      S_PRINTLN("ERR: Usage: GEOM [l1_mm l2_mm]");
       return;
     }
     settings.link1Mm = l1;
     settings.link2Mm = l2;
     settings.saveMotionAndPen();
     applySettingsToArm();
-    serialPrintf("OK: Saved L1=%.1f mm, L2=%.1f mm\n", settings.link1Mm, settings.link2Mm);
+    S_PRINTF("OK: Saved L1=%.1f mm, L2=%.1f mm\n", settings.link1Mm, settings.link2Mm);
     return;
   }
 
-  serialPrintln("ERR: Unknown command (type HELP)");
+  S_PRINTLN("ERR: Unknown command (type HELP)");
 }
 
 void pollSerial() {
@@ -1072,13 +1228,13 @@ void setupWeb() {
   });
 
   server.on("/status", HTTP_GET, []() {
-    char buf[448];
+    char buf[JSON_BUF_SIZE];
     formatStatusJson(buf, sizeof(buf));
     server.send(200, "application/json", buf);
   });
 
   server.on("/config", HTTP_GET, []() {
-    char buf[448];
+    char buf[JSON_BUF_SIZE];
     formatConfigJson(buf, sizeof(buf));
     server.send(200, "application/json", buf);
   });
@@ -1110,7 +1266,7 @@ void setupWeb() {
     if (server.hasArg("m2Inv"))       settings.m2InvertDir = (server.arg("m2Inv") == "1");
     settings.saveMotionAndPen();
     applySettingsToArm();
-    lastMessage = "Settings saved";
+    SET_LAST_MSG("Settings saved");
     server.send(200, "text/plain", "Settings saved");
   });
 
@@ -1134,32 +1290,33 @@ void setupWeb() {
   });
 
   server.on("/home", HTTP_GET, []() {
-    Job job;
-    const String axis = server.arg("axis");
-    const char* label = "Homing J1 & J2";
-    if (axis == "j1") {
-      job.type = Job::Type::HomeJ1;
-      label = "Homing J1";
-    } else if (axis == "j2") {
-      job.type = Job::Type::HomeJ2;
-      label = "Homing J2";
-    } else {
-      job.type = Job::Type::HomeAll;
-    }
-    if (!queueJob(std::move(job), label)) {
+    if (isJobBusy()) {
       server.send(409, "text/plain", "Busy");
       return;
+    }
+    resetPendingJob();
+    const String axis = server.arg("axis");
+    if (axis == "j1") {
+      pendingJob.type = Job::Type::HomeJ1;
+      SET_LAST_MSG("Homing J1");
+    } else if (axis == "j2") {
+      pendingJob.type = Job::Type::HomeJ2;
+      SET_LAST_MSG("Homing J2");
+    } else {
+      pendingJob.type = Job::Type::HomeAll;
+      SET_LAST_MSG("Homing J1 & J2");
     }
     server.send(200, "text/plain", "OK");
   });
 
   server.on("/park", HTTP_GET, []() {
-    Job job;
-    job.type = Job::Type::Park;
-    if (!queueJob(std::move(job), "Parking arm")) {
+    if (isJobBusy()) {
       server.send(409, "text/plain", "Busy");
       return;
     }
+    resetPendingJob();
+    pendingJob.type = Job::Type::Park;
+    SET_LAST_MSG("Parking arm");
     server.send(200, "text/plain", "OK");
   });
 
@@ -1170,8 +1327,12 @@ void setupWeb() {
     }
     const bool en = (server.arg("en") != "0");
     arm.setEnabled(en);
-    lastMessage = en ? "Motors enabled" : "Motors disabled";
-    server.send(200, "text/plain", lastMessage.c_str());
+    if (en) {
+      SET_LAST_MSG("Motors enabled");
+    } else {
+      SET_LAST_MSG("Motors disabled");
+    }
+    server.send(200, "text/plain", lastMessage);
   });
 
   server.on("/zero", HTTP_GET, []() {
@@ -1187,22 +1348,27 @@ void setupWeb() {
       server.send(400, "text/plain", "Zero angles out of limits");
       return;
     }
-    lastMessage = "Zeroed";
+    SET_LAST_MSG("Zeroed");
     server.send(200, "text/plain", "Zeroed");
   });
 
   server.on("/pen", HTTP_GET, []() {
-    Job job;
-    job.type = Job::Type::Pen;
-    job.flag = (server.arg("down") == "1");
-    if (!queueJob(std::move(job), job.flag ? "Pen down" : "Pen up")) {
+    if (isJobBusy()) {
       server.send(409, "text/plain", "Busy");
       return;
     }
+    resetPendingJob();
+    pendingJob.type = Job::Type::Pen;
+    pendingJob.flag = (server.arg("down") == "1");
+    SET_LAST_MSG(pendingJob.flag ? "Pen down" : "Pen up");
     server.send(200, "text/plain", "OK");
   });
 
   server.on("/move", HTTP_GET, []() {
+    if (isJobBusy()) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
     const float x = server.arg("x").toFloat();
     const float y = server.arg("y").toFloat();
     const bool draw = (server.arg("draw") == "1");
@@ -1211,18 +1377,19 @@ void setupWeb() {
       server.send(400, "text/plain", "Target unreachable");
       return;
     }
-    Job job;
-    job.type = draw ? Job::Type::DrawLine : Job::Type::Travel;
-    job.a = x;
-    job.b = y;
-    if (!queueJob(std::move(job), draw ? "Drawing line" : "Moving")) {
-      server.send(409, "text/plain", "Busy");
-      return;
-    }
+    resetPendingJob();
+    pendingJob.type = draw ? Job::Type::DrawLine : Job::Type::Travel;
+    pendingJob.a = x;
+    pendingJob.b = y;
+    SET_LAST_MSG(draw ? "Drawing line" : "Moving");
     server.send(200, "text/plain", "OK");
   });
 
   server.on("/jog", HTTP_GET, []() {
+    if (isJobBusy()) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
     const float dx = server.arg("dx").toFloat();
     const float dy = server.arg("dy").toFloat();
     const Vec2 cur = arm.currentPos();
@@ -1232,80 +1399,82 @@ void setupWeb() {
       server.send(400, "text/plain", "Jog target unreachable");
       return;
     }
-    Job job;
-    job.type = Job::Type::Travel;
-    job.a = target.x;
-    job.b = target.y;
-    if (!queueJob(std::move(job), "Jogging")) {
-      server.send(409, "text/plain", "Busy");
-      return;
-    }
+    resetPendingJob();
+    pendingJob.type = Job::Type::Travel;
+    pendingJob.a = target.x;
+    pendingJob.b = target.y;
+    SET_LAST_MSG("Jogging");
     server.send(200, "text/plain", "OK");
   });
 
   server.on("/joints", HTTP_GET, []() {
+    if (isJobBusy()) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
     const float j1 = server.arg("j1").toFloat();
     const float j2 = server.arg("j2").toFloat();
     if (!Kinematics::jointsInLimits({j1, j2})) {
       server.send(400, "text/plain", "Joint angle out of limits");
       return;
     }
-    Job job;
-    job.type = Job::Type::Joints;
-    job.a = j1;
-    job.b = j2;
-    if (!queueJob(std::move(job), "Moving joints")) {
-      server.send(409, "text/plain", "Busy");
-      return;
-    }
+    resetPendingJob();
+    pendingJob.type = Job::Type::Joints;
+    pendingJob.a = j1;
+    pendingJob.b = j2;
+    SET_LAST_MSG("Moving joints");
     server.send(200, "text/plain", "OK");
   });
 
   server.on("/write", HTTP_ANY, []() {
+    if (isJobBusy()) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
     String txt = server.arg("text");
     txt.trim();
     if (txt.isEmpty()) {
       server.send(400, "text/plain", "Text is empty");
       return;
     }
-    if (txt.length() > 512) {
+    if (txt.length() > Config::MAX_TEXT_LEN) {
       server.send(400, "text/plain", "Text too long (max 512 chars)");
       return;
     }
-    Job job;
-    job.type      = Job::Type::WriteText;
-    job.a         = server.hasArg("x") ? server.arg("x").toFloat() : Config::DEFAULT_TEXT_X;
-    job.b         = server.hasArg("y") ? server.arg("y").toFloat() : Config::DEFAULT_TEXT_Y;
-    job.height    = server.hasArg("h") ? server.arg("h").toFloat() : Config::DEFAULT_CHAR_HEIGHT;
-    job.angle     = server.hasArg("a") ? server.arg("a").toFloat() : 0.0f;
-    job.autoHome  = server.hasArg("autoHome") ? (server.arg("autoHome") == "1") : settings.autoHome;
-    job.parkAfter = server.hasArg("parkAfter") ? (server.arg("parkAfter") == "1") : settings.parkAfter;
-    job.text      = txt.c_str();
-    if (!queueJob(std::move(job), "Writing text")) {
-      server.send(409, "text/plain", "Busy");
-      return;
-    }
+    resetPendingJob();
+    pendingJob.type      = Job::Type::WriteText;
+    pendingJob.a         = server.hasArg("x") ? server.arg("x").toFloat() : Config::DEFAULT_TEXT_X;
+    pendingJob.b         = server.hasArg("y") ? server.arg("y").toFloat() : Config::DEFAULT_TEXT_Y;
+    pendingJob.height    = server.hasArg("h") ? server.arg("h").toFloat() : Config::DEFAULT_CHAR_HEIGHT;
+    pendingJob.angle     = server.hasArg("a") ? server.arg("a").toFloat() : 0.0f;
+    pendingJob.autoHome  = server.hasArg("autoHome") ? (server.arg("autoHome") == "1") : settings.autoHome;
+    pendingJob.parkAfter = server.hasArg("parkAfter") ? (server.arg("parkAfter") == "1") : settings.parkAfter;
+    strncpy(pendingJob.text, txt.c_str(), sizeof(pendingJob.text) - 1);
+    pendingJob.text[sizeof(pendingJob.text) - 1] = '\0';
+    SET_LAST_MSG("Writing text");
     server.send(200, "text/plain", "OK");
   });
 
   server.on("/draw", HTTP_POST, []() {
+    if (isJobBusy()) {
+      server.send(409, "text/plain", "Busy");
+      return;
+    }
     const String raw = server.arg("paths");
     if (raw.isEmpty()) {
       server.send(400, "text/plain", "No paths provided");
       return;
     }
-    Job job;
-    job.type      = Job::Type::DrawPaths;
-    job.autoHome  = server.hasArg("autoHome") ? (server.arg("autoHome") == "1") : settings.autoHome;
-    job.parkAfter = server.hasArg("parkAfter") ? (server.arg("parkAfter") == "1") : settings.parkAfter;
-    if (!parsePaths(raw, job.paths)) {
+    if (!parsePaths(raw, pathBuf)) {
+      pathBuf.clear();
       server.send(400, "text/plain", "Invalid path format or too many points");
       return;
     }
-    if (!queueJob(std::move(job), "Drawing sketch")) {
-      server.send(409, "text/plain", "Busy");
-      return;
-    }
+    resetPendingJob();
+    pendingJob.type      = Job::Type::DrawPaths;
+    pendingJob.autoHome  = server.hasArg("autoHome") ? (server.arg("autoHome") == "1") : settings.autoHome;
+    pendingJob.parkAfter = server.hasArg("parkAfter") ? (server.arg("parkAfter") == "1") : settings.parkAfter;
+    SET_LAST_MSG("Drawing sketch");
     server.send(200, "text/plain", "OK");
   });
 
@@ -1316,17 +1485,18 @@ void setupWeb() {
     }
     const int n = WiFi.scanNetworks(/*async=*/false, /*show_hidden=*/false);
     String json = "[";
-    std::vector<String> seen;
+    String seen[24];
+    int seenCount = 0;
     bool first = true;
     for (int i = 0; i < n; ++i) {
       String ssid = WiFi.SSID(i);
       if (ssid.isEmpty()) continue;
       bool dup = false;
-      for (const auto& s : seen) {
-        if (s == ssid) { dup = true; break; }
+      for (int j = 0; j < seenCount; ++j) {
+        if (seen[j] == ssid) { dup = true; break; }
       }
       if (dup) continue;
-      seen.push_back(ssid);
+      if (seenCount < 24) seen[seenCount++] = ssid;
       if (!first) json += ",";
       first = false;
       json += "{\"ssid\":\"";
@@ -1355,7 +1525,7 @@ void setupWeb() {
     }
     const String pass = server.arg("pass");
     settings.saveWiFi(ssid, pass);
-    lastMessage = "Wi-Fi saved, rebooting...";
+    SET_LAST_MSG("Wi-Fi saved, rebooting...");
     server.send(200, "text/plain", "Saved Wi-Fi credentials. Rebooting to connect...");
     pendingRebootAt = millis() + 800;
   });
@@ -1366,7 +1536,7 @@ void setupWeb() {
       return;
     }
     settings.clearWiFi();
-    lastMessage = "Wi-Fi cleared, rebooting to AP...";
+    SET_LAST_MSG("Wi-Fi cleared, rebooting to AP...");
     server.send(200, "text/plain", "Cleared Wi-Fi credentials. Rebooting into AP mode...");
     pendingRebootAt = millis() + 800;
   });
@@ -1390,13 +1560,13 @@ void setupWiFi() {
   if (!settings.wifiSsid.isEmpty()) {
     WiFi.mode(WIFI_STA);
     WiFi.begin(settings.wifiSsid.c_str(), settings.wifiPass.c_str());
-    serialPrintf("Connecting to Wi-Fi '%s'...", settings.wifiSsid.c_str());
+    S_PRINTF("Connecting to Wi-Fi '%s'...", settings.wifiSsid.c_str());
     const uint32_t start = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - start < 10000) {
       delay(250);
-      serialPrint(".");
+      S_PRINT(".");
     }
-    serialPrintln("");
+    S_PRINTLN("");
 
     if (WiFi.status() == WL_CONNECTED) {
       apMode     = false;
@@ -1405,11 +1575,11 @@ void setupWiFi() {
       if (MDNS.begin(Config::MDNS_HOSTNAME)) {
         MDNS.addService("http", "tcp", 80);
       }
-      serialPrintf("Wi-Fi connected! Open http://%s/ or http://%s.local/\n",
-                   activeIp.c_str(), Config::MDNS_HOSTNAME);
+      S_PRINTF("Wi-Fi connected! Open http://%s/ or http://%s.local/\n",
+               activeIp.c_str(), Config::MDNS_HOSTNAME);
       return;
     }
-    serialPrintln("Wi-Fi connection failed; falling back to AP mode.");
+    S_PRINTLN("Wi-Fi connection failed; falling back to AP mode.");
   }
 
   WiFi.mode(WIFI_AP_STA);
@@ -1422,103 +1592,165 @@ void setupWiFi() {
   if (MDNS.begin(Config::MDNS_HOSTNAME)) {
     MDNS.addService("http", "tcp", 80);
   }
-  serialPrintf("AP mode (%s / %s): http://%s/ or http://%s.local/\n",
-               Config::AP_SSID, Config::AP_PASS,
-               activeIp.c_str(), Config::MDNS_HOSTNAME);
+  S_PRINTF("AP mode (%s / %s): http://%s/ or http://%s.local/\n",
+           Config::AP_SSID, Config::AP_PASS,
+           activeIp.c_str(), Config::MDNS_HOSTNAME);
 }
 #endif
 
-void executeJob(const Job& job) {
+void executePendingJob() {
   busy = true;
   arm.clearStop();
   arm.resetProgress();
 
   bool ok = false;
-  switch (job.type) {
+  switch (pendingJob.type) {
     case Job::Type::HomeAll:
       ok = arm.home();
-      lastMessage = ok ? "Homing complete"
-                       : (arm.isStopRequested() ? "Stopped" : "Homing failed");
+      if (ok) {
+        SET_LAST_MSG("Homing complete");
+      } else if (arm.isStopRequested()) {
+        SET_LAST_MSG("Stopped");
+      } else {
+        SET_LAST_MSG("Homing failed");
+      }
       break;
 
     case Job::Type::HomeJ1:
       ok = arm.homeJ1();
-      lastMessage = ok ? "J1 homed"
-                       : (arm.isStopRequested() ? "Stopped" : "J1 homing failed");
+      if (ok) {
+        SET_LAST_MSG("J1 homed");
+      } else if (arm.isStopRequested()) {
+        SET_LAST_MSG("Stopped");
+      } else {
+        SET_LAST_MSG("J1 homing failed");
+      }
       break;
 
     case Job::Type::HomeJ2:
       ok = arm.homeJ2();
-      lastMessage = ok ? "J2 homed"
-                       : (arm.isStopRequested() ? "Stopped" : "J2 homing failed");
+      if (ok) {
+        SET_LAST_MSG("J2 homed");
+      } else if (arm.isStopRequested()) {
+        SET_LAST_MSG("Stopped");
+      } else {
+        SET_LAST_MSG("J2 homing failed");
+      }
       break;
 
     case Job::Type::Park:
       ok = arm.park();
-      lastMessage = ok ? "Parked"
-                       : (arm.isStopRequested() ? "Stopped" : "Park failed");
+      if (ok) {
+        SET_LAST_MSG("Parked");
+      } else if (arm.isStopRequested()) {
+        SET_LAST_MSG("Stopped");
+      } else {
+        SET_LAST_MSG("Park failed");
+      }
       break;
 
     case Job::Type::Pen:
-      arm.setPen(job.flag);
+      arm.setPen(pendingJob.flag);
       ok = !arm.isStopRequested();
-      lastMessage = ok ? (job.flag ? "Pen down" : "Pen up") : "Stopped";
+      if (!ok) {
+        SET_LAST_MSG("Stopped");
+      } else if (pendingJob.flag) {
+        SET_LAST_MSG("Pen down");
+      } else {
+        SET_LAST_MSG("Pen up");
+      }
       break;
 
     case Job::Type::Travel:
-      ok = arm.travelTo({job.a, job.b});
-      lastMessage = ok ? "Move complete"
-                       : (arm.isStopRequested() ? "Stopped" : "Move failed");
+      ok = arm.travelTo({pendingJob.a, pendingJob.b});
+      if (ok) {
+        SET_LAST_MSG("Move complete");
+      } else if (arm.isStopRequested()) {
+        SET_LAST_MSG("Stopped");
+      } else {
+        SET_LAST_MSG("Move failed");
+      }
       break;
 
     case Job::Type::DrawLine:
-      ok = arm.drawTo({job.a, job.b});
-      lastMessage = ok ? "Line complete"
-                       : (arm.isStopRequested() ? "Stopped" : "Line unreachable");
+      ok = arm.drawTo({pendingJob.a, pendingJob.b});
+      if (ok) {
+        SET_LAST_MSG("Line complete");
+      } else if (arm.isStopRequested()) {
+        SET_LAST_MSG("Stopped");
+      } else {
+        SET_LAST_MSG("Line unreachable");
+      }
       break;
 
     case Job::Type::Joints:
-      ok = arm.moveJoints({job.a, job.b});
-      lastMessage = ok ? "Joints moved"
-                       : (arm.isStopRequested() ? "Stopped" : "Joint move failed");
+      ok = arm.moveJoints({pendingJob.a, pendingJob.b});
+      if (ok) {
+        SET_LAST_MSG("Joints moved");
+      } else if (arm.isStopRequested()) {
+        SET_LAST_MSG("Stopped");
+      } else {
+        SET_LAST_MSG("Joint move failed");
+      }
       break;
 
     case Job::Type::WriteText:
-      if (job.autoHome && !arm.isHomed()) {
-        lastMessage = "Auto-homing before write...";
+      if (pendingJob.autoHome && !arm.isHomed()) {
+        SET_LAST_MSG("Auto-homing before write...");
         if (!arm.home()) {
           ok = false;
-          lastMessage = arm.isStopRequested() ? "Stopped" : "Auto-home failed";
+          if (arm.isStopRequested()) {
+            SET_LAST_MSG("Stopped");
+          } else {
+            SET_LAST_MSG("Auto-home failed");
+          }
           break;
         }
       }
-      lastMessage = "Writing text...";
-      ok = arm.writeText(job.text.c_str(), job.a, job.b, job.height, job.angle);
-      if (ok && job.parkAfter && !arm.isStopRequested()) {
-        lastMessage = "Parking after write...";
+      SET_LAST_MSG("Writing text...");
+      ok = arm.writeText(pendingJob.text, pendingJob.a, pendingJob.b,
+                         pendingJob.height, pendingJob.angle);
+      if (ok && pendingJob.parkAfter && !arm.isStopRequested()) {
+        SET_LAST_MSG("Parking after write...");
         arm.park();
       }
-      lastMessage = ok ? "Write complete"
-                       : (arm.isStopRequested() ? "Stopped" : "Text out of reach");
+      if (ok) {
+        SET_LAST_MSG("Write complete");
+      } else if (arm.isStopRequested()) {
+        SET_LAST_MSG("Stopped");
+      } else {
+        SET_LAST_MSG("Text out of reach");
+      }
       break;
 
     case Job::Type::DrawPaths:
-      if (job.autoHome && !arm.isHomed()) {
-        lastMessage = "Auto-homing before draw...";
+      if (pendingJob.autoHome && !arm.isHomed()) {
+        SET_LAST_MSG("Auto-homing before draw...");
         if (!arm.home()) {
           ok = false;
-          lastMessage = arm.isStopRequested() ? "Stopped" : "Auto-home failed";
+          if (arm.isStopRequested()) {
+            SET_LAST_MSG("Stopped");
+          } else {
+            SET_LAST_MSG("Auto-home failed");
+          }
+          pathBuf.clear();
           break;
         }
       }
-      lastMessage = "Drawing sketch...";
-      ok = arm.drawPaths(job.paths);
-      if (ok && job.parkAfter && !arm.isStopRequested()) {
-        lastMessage = "Parking after draw...";
+      SET_LAST_MSG("Drawing sketch...");
+      ok = arm.drawPaths(pathBuf);
+      pathBuf.clear();
+      if (ok && pendingJob.parkAfter && !arm.isStopRequested()) {
+        SET_LAST_MSG("Parking after draw...");
         arm.park();
       }
-      lastMessage = ok ? "Sketch complete"
-                       : (arm.isStopRequested() ? "Stopped" : "Sketch out of reach");
+      if (ok) {
+        SET_LAST_MSG("Sketch complete");
+      } else if (arm.isStopRequested()) {
+        SET_LAST_MSG("Stopped");
+      } else {
+        SET_LAST_MSG("Sketch out of reach");
+      }
       break;
 
     case Job::Type::None:
@@ -1526,8 +1758,9 @@ void executeJob(const Job& job) {
       break;
   }
 
+  pendingJob.type = Job::Type::None;
   busy = false;
-  serialPrintf("%s: %s\n", ok ? "OK" : "ERR", lastMessage.c_str());
+  S_PRINTF("%s: %s\n", ok ? "OK" : "ERR", lastMessage);
 }
 
 }  // namespace
@@ -1550,7 +1783,7 @@ void setup() {
   setupWiFi();
   setupWeb();
 #endif
-  serialPrintf("PenWriter ready (%s). Type HELP for commands.\n", Config::BOARD_NAME);
+  S_PRINTF("PenWriter ready (%s). Type HELP for commands.\n", Config::BOARD_NAME);
 }
 
 void loop() {
@@ -1563,10 +1796,7 @@ void loop() {
 #endif
 
   if (!busy && pendingJob.type != Job::Type::None) {
-    Job job = std::move(pendingJob);
-    pendingJob.type = Job::Type::None;
-    pendingJob.paths.clear();
-    executeJob(job);
+    executePendingJob();
   }
 
   delay(1);
