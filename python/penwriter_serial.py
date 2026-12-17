@@ -196,6 +196,7 @@ class PenWriterSerial:
 
         self._job_done_event = threading.Event()
         self._job_done_event.set()
+        self._ready_event = threading.Event()
         self._last_job_result: Tuple[bool, str] = (True, "Ready")
         self._connected_error: Optional[str] = None
 
@@ -218,6 +219,7 @@ class PenWriterSerial:
         if self._running:
             return
 
+        opened_fresh = False
         if self._ser is None:
             if not self.port:
                 self.port = auto_detect_port(baudrate=self.baudrate)
@@ -233,28 +235,43 @@ class PenWriterSerial:
             ser.dtr = True
             self._ser = ser
             self._owns_serial = True
-            # Give CDC/bootloader a brief moment and flush any stale boot banner
-            time.sleep(0.15)
+            opened_fresh = True
             try:
                 ser.reset_input_buffer()
             except Exception:
                 pass
 
         self._connected_error = None
+        self._ready_event.clear()
         self._running = True
         self._reader_thread = threading.Thread(
             target=self._reader_loop, name="penwriter-serial-rx", daemon=True
         )
         self._reader_thread.start()
 
-        # Verify communication with PING (retry to allow ATmega2560/ESP32 DTR auto-reset bootloader)
+        # On boards with DTR auto-reset (ATmega2560 / MKS Gen V1.4, ESP32),
+        # opening the port drops the MCU into its bootloader. Transmitting
+        # bytes (e.g. PING) during that window keeps the STK500v2 bootloader
+        # alive indefinitely, so stay silent until the firmware boot banner
+        # arrives or the bootloader timeout window has elapsed.
+        if opened_fresh:
+            self._ready_event.wait(timeout=2.0)
+
+        # Verify communication with PING (keep a quiet gap between retries so
+        # a slow bootloader always gets an uninterrupted window to exit).
         deadline = time.monotonic() + max(self.timeout, 4.0)
         pong = False
         while time.monotonic() < deadline:
             if self.ping(timeout=0.5):
                 pong = True
                 break
-            time.sleep(0.15)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if not self._ready_event.is_set():
+                self._ready_event.wait(timeout=min(1.5, remaining))
+            else:
+                time.sleep(min(0.2, remaining))
         if not pong:
             self.close()
             raise PenWriterError(f"No response to PING on {self.port}")
@@ -293,6 +310,7 @@ class PenWriterSerial:
             self._ser = None
 
     def _reader_loop(self) -> None:
+        pending = bytearray()
         while self._running and self._ser is not None:
             try:
                 raw = self._ser.readline()
@@ -306,11 +324,21 @@ class PenWriterSerial:
             if not raw:
                 continue
 
-            if isinstance(raw, (bytes, bytearray)):
-                line = raw.decode("utf-8", errors="replace").strip()
+            if isinstance(raw, str):
+                chunk = raw.encode("utf-8", errors="replace")
             else:
-                line = str(raw).strip()
+                chunk = bytes(raw)
 
+            pending.extend(chunk)
+            # Reassemble lines split across pyserial's 100 ms read timeout
+            if not pending.endswith(b"\n") and not pending.endswith(b"\r"):
+                if len(pending) < 4096:
+                    continue
+
+            raw_line = bytes(pending)
+            pending.clear()
+
+            line = raw_line.decode("utf-8", errors="replace").strip()
             if not line:
                 continue
 
@@ -323,6 +351,9 @@ class PenWriterSerial:
             self._dispatch_line(line)
 
     def _dispatch_line(self, line: str) -> None:
+        if line.startswith("PenWriter ready"):
+            self._ready_event.set()
+
         with self._state_lock:
             mode = self._awaiting_mode
 
@@ -333,6 +364,12 @@ class PenWriterSerial:
             self._reply_queue.put(line)
             return
         if mode == "json" and line.startswith("JSON:"):
+            self._reply_queue.put(line)
+            return
+        if mode == "status_json" and line.startswith("JSON:") and '"busy"' in line:
+            self._reply_queue.put(line)
+            return
+        if mode == "config_json" and line.startswith("JSON:") and '"penUpUs"' in line:
             self._reply_queue.put(line)
             return
         if mode == "line":
@@ -373,12 +410,12 @@ class PenWriterSerial:
     def _send_and_expect(
         self, command: str, mode: str, timeout: Optional[float] = None
     ) -> str:
-        if not self.is_connected or self._ser is None:
-            raise PenWriterError(
-                f"Serial port not connected ({self._connected_error or 'closed'})"
-            )
         wait_s = self.timeout if timeout is None else timeout
         with self._cmd_lock:
+            if not self.is_connected or self._ser is None:
+                raise PenWriterError(
+                    f"Serial port not connected ({self._connected_error or 'closed'})"
+                )
             self._drain_reply_queue()
             with self._state_lock:
                 self._awaiting_mode = mode
@@ -390,6 +427,9 @@ class PenWriterSerial:
                 reply = self._reply_queue.get(timeout=wait_s)
             except queue.Empty:
                 raise PenWriterError(f"Timeout waiting for reply to '{command}'")
+            except (serial.SerialException, OSError) as exc:
+                self._connected_error = str(exc)
+                raise PenWriterError(f"Serial error on '{command}': {exc}") from exc
             finally:
                 with self._state_lock:
                     self._awaiting_mode = None
@@ -451,12 +491,18 @@ class PenWriterSerial:
         return reply.split("=", 1)[1].strip() if "=" in reply else reply
 
     def status(self, timeout: Optional[float] = None) -> Dict[str, Any]:
-        reply = self._send_and_expect("STATUS JSON", mode="json", timeout=timeout)
-        return json.loads(reply[5:])
+        reply = self._send_and_expect("STATUS JSON", mode="status_json", timeout=timeout)
+        try:
+            return json.loads(reply[5:])
+        except json.JSONDecodeError as exc:
+            raise PenWriterError(f"Malformed JSON status reply: {exc}") from exc
 
     def get_config(self) -> Dict[str, Any]:
-        reply = self._send_and_expect("CONFIG JSON", mode="json")
-        return json.loads(reply[5:])
+        reply = self._send_and_expect("CONFIG JSON", mode="config_json")
+        try:
+            return json.loads(reply[5:])
+        except json.JSONDecodeError as exc:
+            raise PenWriterError(f"Malformed JSON config reply: {exc}") from exc
 
     def set_config(self, values: Dict[str, Any], persist: bool = True) -> str:
         tokens: List[str] = []

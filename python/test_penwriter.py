@@ -426,6 +426,169 @@ class PenWriterTests(unittest.TestCase):
         parsed = parse_paths_string("-10,-400;10,-400|0,-390;0,-410")
         self.assertEqual(parsed, [[(-10.0, -400.0), (10.0, -400.0)], [(0.0, -390.0), (0.0, -410.0)]])
 
+    def test_avr_bootloader_quiet_wait(self) -> None:
+        """Opening a DTR-resetting AVR port stays silent until the bootloader exits."""
+        from unittest import mock as umock
+
+        class Stk500v2BootloaderMock(MockBoardSerial):
+            def __init__(self) -> None:
+                super().__init__(board_name="MKS_GEN_V1_4_ATMEGA2560")
+                self.port = None
+                self.baudrate = 115200
+                self.timeout = 0.1
+                self.write_timeout = 2.0
+                self.dtr = False
+                self.rts = False
+                self._boot_deadline = float("inf")
+                self._booted = False
+                self.tx_during_bootloader = 0
+
+            def open(self) -> None:
+                self._boot_deadline = time.monotonic() + 0.25
+                self._booted = False
+
+            def reset_input_buffer(self) -> None:
+                pass
+
+            def _poll_boot(self) -> None:
+                if not self._booted and time.monotonic() >= self._boot_deadline:
+                    self._booted = True
+                    self._emit("PenWriter ready (MKS_GEN_V1_4_ATMEGA2560). Type HELP for commands.")
+
+            def readline(self) -> bytes:
+                self._poll_boot()
+                return super().readline()
+
+            def write(self, data: bytes) -> int:
+                self._poll_boot()
+                if not self._booted:
+                    # Simulate STK500v2 bootloader staying alive on serial RX
+                    self.tx_during_bootloader += 1
+                    self._boot_deadline = time.monotonic() + 0.5
+                    return len(data)
+                return super().write(data)
+
+        fake_ser = Stk500v2BootloaderMock()
+        with umock.patch("penwriter_serial.serial.Serial", return_value=fake_ser):
+            with PenWriterSerial(
+                port="/dev/mock_avr",
+                config_path=None,
+                sync_config=False,
+                auto_connect=True,
+            ) as client:
+                self.assertEqual(fake_ser.tx_during_bootloader, 0)
+                self.assertEqual(client.board_name, "MKS_GEN_V1_4_ATMEGA2560")
+
+    def test_partial_serial_readline_reassembly(self) -> None:
+        """A JSON status line split across read timeouts is reassembled instead of timing out."""
+
+        class ChunkedReadMock(MockBoardSerial):
+            def _emit(self, line: str) -> None:
+                data = (line + "\n").encode("utf-8")
+                if line.startswith("JSON:"):
+                    # Split right inside the "JSON:" prefix to simulate a 100ms timeout mid-line
+                    self._rx_lines.put(data[:2])
+                    self._rx_lines.put(data[2:20])
+                    self._rx_lines.put(data[20:])
+                else:
+                    self._rx_lines.put(data)
+
+        mock = ChunkedReadMock()
+        with PenWriterSerial(
+            port="/dev/mock_chunked",
+            serial_obj=mock,
+            config_path=None,
+            sync_config=False,
+            auto_connect=True,
+        ) as client:
+            st = client.status(timeout=1.0)
+            self.assertEqual(st["board"], "MKS_GEN_V1_4_ATMEGA2560")
+            self.assertIn("busy", st)
+
+    def test_web_status_timeout_and_broken_pipe_suppressed(self) -> None:
+        """Aborted client sockets and slow/timed-out STATUS JSON do not stack polls or spam BrokenPipeError."""
+        import io
+        import socket
+        from contextlib import redirect_stderr
+
+        class SlowStatusMock(MockBoardSerial):
+            def __init__(self) -> None:
+                super().__init__()
+                self.status_delay = 0.0
+                self.drop_status = False
+                self.status_requests = 0
+
+            def _handle(self, line: str) -> None:
+                if line.upper() == "STATUS JSON":
+                    self.status_requests += 1
+                    if self.drop_status:
+                        return
+                    if self.status_delay > 0:
+                        time.sleep(self.status_delay)
+                super()._handle(line)
+
+        mock = SlowStatusMock()
+        with PenWriterSerial(
+            port="/dev/mock_slow",
+            serial_obj=mock,
+            config_path=None,
+            sync_config=False,
+            auto_connect=True,
+        ) as client:
+            server = create_web_server(
+                client, host="127.0.0.1", port=0, ui_html=b"<html>OK</html>"
+            )
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            stderr_buf = io.StringIO()
+            try:
+                base = f"http://127.0.0.1:{port}"
+
+                # Prime status cache with one healthy poll
+                st = json.loads(urllib.request.urlopen(f"{base}/status").read().decode("utf-8"))
+                self.assertEqual(st["wifiMode"], "USB")
+                self.assertEqual(mock.status_requests, 1)
+
+                # Wait past cache TTL, then make STATUS JSON slow and fire 3 concurrent requests:
+                # only 1 new serial STATUS JSON should be sent (others get cached fallback)
+                time.sleep(0.25)
+                mock.status_delay = 0.35
+                results: list[dict] = []
+
+                def _fetch() -> None:
+                    data = json.loads(urllib.request.urlopen(f"{base}/status").read().decode("utf-8"))
+                    results.append(data)
+
+                threads = [threading.Thread(target=_fetch) for _ in range(3)]
+                for th in threads:
+                    th.start()
+                for th in threads:
+                    th.join(timeout=3.0)
+                self.assertEqual(len(results), 3)
+                self.assertEqual(mock.status_requests, 2)
+
+                # Now simulate STATUS JSON timing out while the HTTP client closes its socket early
+                time.sleep(0.25)
+                mock.status_delay = 0.0
+                mock.drop_status = True
+                client.timeout = 0.2
+
+                with redirect_stderr(stderr_buf):
+                    # Open raw TCP socket, send GET /status, then immediately close it
+                    sock = socket.create_connection(("127.0.0.1", port), timeout=1.0)
+                    sock.sendall(b"GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+                    time.sleep(0.05)
+                    sock.close()
+                    # Wait for the 2.0s server-side status timeout to finish writing to the closed socket
+                    time.sleep(2.2)
+
+                self.assertNotIn("BrokenPipeError", stderr_buf.getvalue())
+                self.assertNotIn("Traceback", stderr_buf.getvalue())
+            finally:
+                server.shutdown()
+                server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

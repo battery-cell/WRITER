@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import threading
+import time
 import urllib.parse
 import webbrowser
 from http import HTTPStatus
@@ -45,18 +47,55 @@ def load_web_ui_html() -> bytes:
         '<div class="card">\n        <h2>Wi-Fi Setup</h2>',
         '<div class="card" style="display:none">\n        <h2>Wi-Fi Setup</h2>',
     )
+    # Chain status polls sequentially so slow serial replies never pile up overlapping requests
+    html = html.replace(
+        "refresh();\nsetInterval(refresh, 450);",
+        "(async function pollLoop(){ await refresh(); setTimeout(pollLoop, 450); })();",
+    )
+    html = html.replace(
+        "refresh();\r\nsetInterval(refresh, 450);",
+        "(async function pollLoop(){ await refresh(); setTimeout(pollLoop, 450); })();",
+    )
     return html.encode("utf-8")
+
+
+_CLIENT_DISCONNECT_ERRORS = (
+    BrokenPipeError,
+    ConnectionResetError,
+    ConnectionAbortedError,
+)
+
+
+class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        _, exc, _ = sys.exc_info()
+        if isinstance(exc, _CLIENT_DISCONNECT_ERRORS):
+            return
+        super().handle_error(request, client_address)
 
 
 def create_web_server(
     client: PenWriterSerial,
     host: str = "127.0.0.1",
     port: int = 8080,
+    ui_html: Optional[bytes] = None,
 ) -> ThreadingHTTPServer:
     """Create a ThreadingHTTPServer bridging the PenWriter Web UI to `client`."""
-    ui_html = load_web_ui_html()
+    page_html = ui_html if ui_html is not None else load_web_ui_html()
     status_cache_lock = threading.Lock()
+    status_poll_lock = threading.Lock()
     last_status: Dict[str, Any] = {}
+    last_status_ts = 0.0
+    cache_fresh_until = 0.0
+    STATUS_CACHE_TTL = 0.2
+    STATUS_STALE_FALLBACK_MAX = 3.0
+
+    def invalidate_status_cache() -> None:
+        nonlocal cache_fresh_until
+        with status_cache_lock:
+            cache_fresh_until = 0.0
 
     class PenWriterHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -72,12 +111,15 @@ def create_web_server(
             content_type: str = "text/plain; charset=utf-8",
         ) -> None:
             data = body.encode("utf-8") if isinstance(body, str) else body
-            self.send_response(code)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+            except _CLIENT_DISCONNECT_ERRORS:
+                self.close_connection = True
 
         def _read_form_body(self) -> Dict[str, str]:
             length = int(self.headers.get("Content-Length", "0") or "0")
@@ -92,12 +134,51 @@ def create_web_server(
 
         def _handle_error(self, exc: Exception) -> None:
             msg = str(exc) or "Error"
-            if "busy" in msg.lower():
+            low = msg.lower()
+            if "busy" in low:
                 self._send(HTTPStatus.CONFLICT, msg)
-            elif any(w in msg.lower() for w in ("unreachable", "invalid", "empty", "limit", "usage", "out of")):
+            elif "timeout" in low:
+                self._send(HTTPStatus.GATEWAY_TIMEOUT, msg)
+            elif "not connected" in low or "serial error" in low:
+                self._send(HTTPStatus.SERVICE_UNAVAILABLE, msg)
+            elif any(w in low for w in ("unreachable", "invalid", "empty", "limit", "usage", "out of")):
                 self._send(HTTPStatus.BAD_REQUEST, msg)
             else:
                 self._send(HTTPStatus.INTERNAL_SERVER_ERROR, msg)
+
+        def _get_status(self) -> Dict[str, Any]:
+            nonlocal last_status_ts, cache_fresh_until
+            now = time.monotonic()
+            with status_cache_lock:
+                if last_status and now < cache_fresh_until:
+                    return dict(last_status)
+
+            # Never queue up multiple concurrent STATUS JSON polls over serial
+            if not status_poll_lock.acquire(blocking=False):
+                with status_cache_lock:
+                    if last_status and (now - last_status_ts) < STATUS_STALE_FALLBACK_MAX:
+                        return dict(last_status)
+                raise PenWriterError("Timeout waiting for in-flight status poll")
+
+            try:
+                now = time.monotonic()
+                with status_cache_lock:
+                    if last_status and now < cache_fresh_until:
+                        return dict(last_status)
+
+                st = client.status(timeout=2.0)
+                st["wifiMode"] = "USB"
+                st["ip"] = str(client.port or "serial")
+                st["host"] = str(st.get("board", client.board_name))
+                done_ts = time.monotonic()
+                with status_cache_lock:
+                    last_status.clear()
+                    last_status.update(st)
+                    last_status_ts = done_ts
+                    cache_fresh_until = done_ts + STATUS_CACHE_TTL
+                return st
+            finally:
+                status_poll_lock.release()
 
         def do_GET(self) -> None:
             path = urllib.parse.urlsplit(self.path).path
@@ -105,17 +186,11 @@ def create_web_server(
 
             try:
                 if path == "/":
-                    self._send(HTTPStatus.OK, ui_html, "text/html; charset=utf-8")
+                    self._send(HTTPStatus.OK, page_html, "text/html; charset=utf-8")
                     return
 
                 if path == "/status":
-                    st = client.status(timeout=1.5)
-                    st["wifiMode"] = "USB"
-                    st["ip"] = str(client.port or "serial")
-                    st["host"] = str(st.get("board", client.board_name))
-                    with status_cache_lock:
-                        last_status.clear()
-                        last_status.update(st)
+                    st = self._get_status()
                     self._send(
                         HTTPStatus.OK,
                         json.dumps(st),
@@ -134,23 +209,27 @@ def create_web_server(
 
                 if path == "/stop":
                     msg = client.stop()
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, msg or "Stopped")
                     return
 
                 if path == "/home":
                     axis = args.get("axis") or None
                     client.home(axis=axis, wait=False)
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, "OK")
                     return
 
                 if path == "/park":
                     client.park(wait=False)
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, "OK")
                     return
 
                 if path == "/motors":
                     en = args.get("en", "1") != "0"
                     msg = client.set_motors(en)
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, msg)
                     return
 
@@ -158,12 +237,14 @@ def create_web_server(
                     j1 = float(args.get("j1", "-90"))
                     j2 = float(args.get("j2", "0"))
                     msg = client.zero(j1, j2)
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, msg)
                     return
 
                 if path == "/pen":
                     down = args.get("down", "0") == "1"
                     client.set_pen(down, wait=False)
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, "OK")
                     return
 
@@ -173,6 +254,7 @@ def create_web_server(
                         self._send(HTTPStatus.BAD_REQUEST, "Pulse must be 500..2500 us")
                         return
                     client.pen_test(us)
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, "OK")
                     return
 
@@ -184,6 +266,7 @@ def create_web_server(
                         client.line(x, y, wait=False)
                     else:
                         client.move(x, y, wait=False)
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, "OK")
                     return
 
@@ -191,6 +274,7 @@ def create_web_server(
                     dx = float(args.get("dx", "0"))
                     dy = float(args.get("dy", "0"))
                     client.jog(dx, dy, wait=False)
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, "OK")
                     return
 
@@ -198,6 +282,7 @@ def create_web_server(
                     j1 = float(args.get("j1", "-90"))
                     j2 = float(args.get("j2", "0"))
                     client.joints(j1, j2, wait=False)
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, "OK")
                     return
 
@@ -228,6 +313,7 @@ def create_web_server(
                         if k in args:
                             updates[k] = args[k]
                     msg = client.set_config(updates, persist=True)
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, msg)
                     return
 
@@ -246,6 +332,7 @@ def create_web_server(
                     client.draw_paths(
                         paths, auto_home=auto_home, park_after=park_after, wait=False
                     )
+                    invalidate_status_cache()
                     self._send(HTTPStatus.OK, "OK")
                     return
 
@@ -284,10 +371,10 @@ def create_web_server(
                 park_after=park_after,
                 wait=False,
             )
+            invalidate_status_cache()
             self._send(HTTPStatus.OK, "OK")
 
-    server = ThreadingHTTPServer((host, port), PenWriterHandler)
-    server.daemon_threads = True
+    server = _QuietThreadingHTTPServer((host, port), PenWriterHandler)
     return server
 
 

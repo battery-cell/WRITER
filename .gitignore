@@ -12,3 +12,10 @@
 # OS files
 .DS_Store
 Thumbs.db
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+.pytest_cache/
+venv/
+.venv/
