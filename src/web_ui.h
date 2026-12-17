@@ -271,8 +271,8 @@ static const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
           <label class="fld">Microsteps<select id="cMs"><option value="1">1 (Full)</option><option value="2">2</option><option value="4">4</option><option value="8">8</option><option value="16" selected>16</option><option value="32">32</option></select></label>
         </div>
         <div class="row" style="margin-top:8px">
-          <label class="chk"><input id="cM1Inv" type="checkbox" checked> Invert M1 DIR</label>
-          <label class="chk"><input id="cM2Inv" type="checkbox" checked> Invert M2 DIR</label>
+          <label class="chk"><input id="cM1Inv" type="checkbox"> Invert M1 DIR</label>
+          <label class="chk"><input id="cM2Inv" type="checkbox"> Invert M2 DIR</label>
         </div>
         <div class="row" style="margin-top:10px">
           <button class="ok" onclick="saveConfig()">Save Geometry &amp; Drive</button>
@@ -771,7 +771,7 @@ function resetGeomDefaults() {
   $('cJ1Min').value = -170; $('cJ1Max').value = -19; $('cJ1Home').value = -19;
   $('cJ2Min').value = -145; $('cJ2Max').value = 145; $('cJ2Home').value = -145;
   $('cM1T').value = 19; $('cM2T').value = 19; $('cMs').value = '16';
-  $('cM1Inv').checked = true; $('cM2Inv').checked = true;
+  $('cM1Inv').checked = false; $('cM2Inv').checked = false;
 }
 
 async function saveConfig() {

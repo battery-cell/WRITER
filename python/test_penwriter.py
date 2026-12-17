@@ -71,8 +71,8 @@ class MockBoardSerial:
             "m1Teeth": 19,
             "m2Teeth": 19,
             "microsteps": 16,
-            "m1Inv": 1,
-            "m2Inv": 1,
+            "m1Inv": 0,
+            "m2Inv": 0,
         }
         self._stop_flag = False
 

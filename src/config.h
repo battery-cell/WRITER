@@ -147,8 +147,8 @@ constexpr float COAXIAL_COUPLING = J2_STAGE1_RATIO;  // 2.5263158f
 
 // External spur gears reverse rotation relative to NEMA 17 shaft (both shafts face -Z).
 // Flip M1_INVERT_DIR or M2_INVERT_DIR if a motor moves opposite to +j1 / +j2.
-constexpr bool M1_INVERT_DIR = true;
-constexpr bool M2_INVERT_DIR = true;
+constexpr bool M1_INVERT_DIR = false;
+constexpr bool M2_INVERT_DIR = false;
 
 constexpr float J1_STEPS_PER_DEG = MOTOR_STEPS_PER_DEG * J1_GEAR_RATIO;
 constexpr float J2_STEPS_PER_DEG = MOTOR_STEPS_PER_DEG * J2_GEAR_RATIO;

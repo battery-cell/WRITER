@@ -113,7 +113,7 @@ struct RuntimeSettings {
     EepromBlob blob{};
     EEPROM.get(0, blob);
     if (blob.magic == kEepromMagic &&
-        blob.version == kEepromVersion &&
+        (blob.version == kEepromVersion || blob.version == 1) &&
         blob.checksum == computeChecksum(blob)) {
       penUpUs         = blob.penUpUs;
       penDownUs       = blob.penDownUs;
@@ -133,8 +133,15 @@ struct RuntimeSettings {
       m1Teeth         = blob.m1Teeth;
       m2Teeth         = blob.m2Teeth;
       microsteps      = blob.microsteps;
-      m1InvertDir     = (blob.m1InvertDir != 0);
-      m2InvertDir     = (blob.m2InvertDir != 0);
+      if (blob.version == kEepromVersion) {
+        m1InvertDir   = (blob.m1InvertDir != 0);
+        m2InvertDir   = (blob.m2InvertDir != 0);
+      } else {
+        // Migrate v1 EEPROM: apply new default motor direction polarity while keeping other settings
+        m1InvertDir   = Config::M1_INVERT_DIR;
+        m2InvertDir   = Config::M2_INVERT_DIR;
+        saveMotionAndPen();
+      }
     }
 #endif
     clamp();
@@ -200,7 +207,7 @@ struct RuntimeSettings {
 #if defined(__AVR__)
  private:
   static constexpr uint32_t kEepromMagic   = 0x50573134UL;  // "PW14"
-  static constexpr uint16_t kEepromVersion = 1;
+  static constexpr uint16_t kEepromVersion = 2;
 
   struct EepromBlob {
     uint32_t magic;
