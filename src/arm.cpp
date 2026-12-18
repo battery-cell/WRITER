@@ -294,6 +294,10 @@ bool Arm::homeJ1() {
     return moveMotorsRelative(d1, d2, fastV1, fastV2, accel1, accel2);
   };
 
+  if (Config::J1_PREHOME_STRAIGHTEN_DEG > 0.0f) {
+    if (!moveJ1Coupled(-dir * Config::J1_PREHOME_STRAIGHTEN_DEG)) return false;
+  }
+
   if (readEndstop(Config::J1_ENDSTOP)) {
     if (!runBothUntilEndstop(-dir * fastV1, -dir * fastV2, Config::J1_ENDSTOP,
                              false, Config::HOME_TIMEOUT_MS / 2)) {
@@ -341,6 +345,10 @@ bool Arm::homeJ2() {
     const long d2 = lroundf(degJ2 * j2StepsPerDeg_);
     return moveMotorsRelative(0, d2, 1.0f, fastV2, 1.0f, accel2);
   };
+
+  if (Config::J2_PREHOME_STRAIGHTEN_DEG > 0.0f) {
+    if (!moveJ2Only(-dir * Config::J2_PREHOME_STRAIGHTEN_DEG)) return false;
+  }
 
   if (readEndstop(Config::J2_ENDSTOP)) {
     if (!runBothUntilEndstop(0.0f, -dir * fastV2, Config::J2_ENDSTOP,

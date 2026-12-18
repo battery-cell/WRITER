@@ -163,6 +163,8 @@ constexpr float    HOME_SPEED_DEG_S   = 20.0f;    // Fast seek speed (joint deg/
 constexpr float    HOME_SLOW_DEG_S    =  5.0f;    // Slow precision touch-off speed (joint deg/s)
 constexpr float    HOME_BACKOFF_DEG   =  6.0f;    // Back off before slow re-touch (deg)
 constexpr float    HOME_PULLOFF_DEG   =  3.0f;    // Pull off switch after homing (deg)
+constexpr float    J1_PREHOME_STRAIGHTEN_DEG = 20.0f;  // Move shoulder away before homing J1 so it doesn't snag on the motor (deg)
+constexpr float    J2_PREHOME_STRAIGHTEN_DEG = 20.0f;  // Straighten elbow before homing J2 so belt doesn't bind (deg)
 constexpr uint32_t HOME_TIMEOUT_MS    = 25000;    // Safety timeout per axis (ms)
 
 // Default manual zero pose (straight down, elbow fully extended 180 deg)

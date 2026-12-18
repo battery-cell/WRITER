@@ -158,50 +158,52 @@ POCKET_DEPTH = 2.0
 POCKET_CLEAR = 0.25
 
 # Z-Stack (Whiteboard mounting plane = Z = 0.0)
-Z_BASE_TOP = 9.0             # Base_Plate flat slab Z=0..9.0 (5.5 mm T-head recess + 3.5 mm solid floor)
-Z_BRG1_BOT = 11.0            # Base_Plate Ø30 mm inner-race seat Z=9.0..11.0 -> Bearing 1 sits at Z=11.0..20.0
-Z_BRG1_TOP = Z_BRG1_BOT + BRG_W                # 20.0
-Z_SH_BOT = 9.5               # Shoulder_Hub_60T_Gear bottom Z=9.5..20.0 (1.5 mm retention lip under Bearing 1!)
-Z_SH_TOP = Z_SH_BOT + GEAR_H                   # 20.0
+Z_BASE_TOP = 20.0            # Base_Plate flat slab Z=0..20.0 (2 cm thick: 5.5 mm T-head recess + 14.5 mm solid floor!)
+BASE_M3_HEAD_DEPTH = 2.2 + (Z_BASE_TOP - 9.0)  # Deep 45-deg counterbore (13.2 mm) so existing M3x16 mount screws still work!
+Z_BRG1_BOT = Z_BASE_TOP + 2.0                  # Base_Plate Ø30 mm inner-race seat -> Bearing 1 sits at Z=22.0..31.0
+Z_BRG1_TOP = Z_BRG1_BOT + BRG_W                # 31.0
+Z_SH_BOT = Z_BASE_TOP + 0.5                    # Shoulder_Hub_60T_Gear bottom Z=20.5..31.0 (1.5 mm retention lip under Bearing 1!)
+Z_SH_TOP = Z_SH_BOT + GEAR_H                   # 31.0
 
-# Upper arm pipes: flat socket underside EXACTLY coplanar with Z_SH_BOT = 9.5!
-Z_UARM_BOT_PIPES = Z_SH_BOT + SOCKET_BOT_WALL  # 13.7
-Z_UARM_TOP_PIPE = Z_UARM_BOT_PIPES + TRUSS_H   # 22.360 (clamp ear top = 30.96)
+# Upper arm pipes: flat socket underside EXACTLY coplanar with Z_SH_BOT!
+Z_UARM_BOT_PIPES = Z_SH_BOT + SOCKET_BOT_WALL  # 24.7
+Z_UARM_TOP_PIPE = Z_UARM_BOT_PIPES + TRUSS_H   # 33.360 (clamp ear top = 41.96)
 
-# Bearing 1 -> Bearing 2 Inner-Race Spacer: Z = 20.0 .. 32.5 (12.5 mm tall, clears clamp ear Z=30.96!)
-Z_BRG2_BOT = 32.5            # Bearing 2 sits at Z=32.5..41.5 inside Transfer_Gear_48T!
-Z_BRG2_TOP = Z_BRG2_BOT + BRG_W                # 41.5
-Z_TR_GEAR_BOT = 32.5         # Transfer_Gear_48T Z=32.5..44.5 (10.5 mm teeth + 3.0 mm top retention web!)
-Z_TR_GEAR_TOP = 44.5
-Z_BELT_BOT = 44.5            # Transfer_Pulley_60T & Elbow_Pulley_90T Z=44.5..55.9 (PULLEY_H = 11.4 mm!)
-Z_BELT_TOP = Z_BELT_BOT + PULLEY_H             # 55.9
-Z_BRIDGE_BOT = 56.5          # Base_Top_Bridge flat bottom Z=56.5..64.5 (0.6 mm clear above Transfer_Pulley_60T!)
-Z_BRIDGE_TOP = 64.5
+# Bearing 1 -> Bearing 2 Inner-Race Spacer: 12.5 mm tall (clears clamp ear!)
+Z_BRG2_BOT = Z_BRG1_TOP + 12.5                 # 43.5 (Bearing 2 sits at Z=43.5..52.5 inside Transfer_Gear_48T!)
+Z_BRG2_TOP = Z_BRG2_BOT + BRG_W                # 52.5
+Z_TR_GEAR_BOT = Z_BRG2_BOT                     # Transfer_Gear_48T Z=43.5..55.5 (10.5 mm teeth + 3.0 mm top retention web!)
+Z_TR_GEAR_TOP = Z_TR_GEAR_BOT + 12.0           # 55.5
+Z_BELT_BOT = Z_TR_GEAR_TOP                     # Transfer_Pulley_60T & Elbow_Pulley_90T Z=55.5..66.9 (PULLEY_H = 11.4 mm!)
+Z_BELT_TOP = Z_BELT_BOT + PULLEY_H             # 66.9
+Z_BRIDGE_BOT = Z_BELT_TOP + 0.6                # Base_Top_Bridge flat bottom Z=67.5..75.5 (0.6 mm clear above Transfer_Pulley_60T!)
+Z_BRIDGE_TOP = Z_BRIDGE_BOT + 8.0              # 75.5
 
 # Motor deck Z positions (shafts point DOWN -Z, standard 21.9 mm NEMA 17 shaft)
-Z_M1_DECK_BOT = 27.5         # Deck Z=27.5..32.5 -> 21.9 mm shaft reaches Z=10.6 (clears Base_Plate Z=9.0!)
-Z_M1_DECK_TOP = 32.5
-Z_M2_DECK_BOT = 51.5         # Deck Z=51.5..56.5 -> 21.9 mm shaft reaches Z=34.6 (clear above Transfer Gear Z=44.5!)
-Z_M2_DECK_TOP = 56.5
+Z_M1_DECK_BOT = Z_BASE_TOP + 18.5              # Deck Z=38.5..43.5 -> 21.9 mm shaft reaches Z=21.6 (clears Base_Plate Z=20.0!)
+Z_M1_DECK_TOP = Z_M1_DECK_BOT + 5.0            # 43.5
+Z_M2_DECK_BOT = Z_BASE_TOP + 42.5              # Deck Z=62.5..67.5 -> 21.9 mm shaft reaches Z=45.6 (clear above Transfer Gear!)
+Z_M2_DECK_TOP = Z_M2_DECK_BOT + 5.0            # 67.5
 
-# Elbow Z-Stack (Bearing 3 sits inside Elbow_Pulley_90T at Z=45.0..54.0!)
-Z_BRG3_BOT = 45.0            # Elbow_Base inner-race seat top at Z=45.0
-Z_BRG3_TOP = Z_BRG3_BOT + BRG_W                # 54.0
-# Forearm pipes (flat Forearm_Hub underside EXACTLY coplanar with Z_BELT_TOP = 55.9!)
-Z_FARM_BOT_PIPES = Z_BELT_TOP + SOCKET_BOT_WALL  # 60.1
-Z_FARM_TOP_PIPE = Z_FARM_BOT_PIPES + TRUSS_H     # 68.760
-Z_EL_HUB_TOP = 72.5          # Forearm_Hub height above Elbow_Pulley_90T
-Z_EL_SPACER_TOP = 74.0       # Elbow top inner-race spacer Z=54.0..74.0 (20.0 mm tall, clears Forearm_Hub!)
+# Elbow Z-Stack (Bearing 3 sits inside Elbow_Pulley_90T at Z=56.0..65.0!)
+Z_BRG3_BOT = Z_BELT_BOT + 0.5                  # Elbow_Base inner-race seat top at Z=56.0
+Z_BRG3_TOP = Z_BRG3_BOT + BRG_W                # 65.0
+# Forearm pipes (flat Forearm_Hub underside EXACTLY coplanar with Z_BELT_TOP!)
+Z_FARM_BOT_PIPES = Z_BELT_TOP + SOCKET_BOT_WALL  # 71.1
+Z_FARM_TOP_PIPE = Z_FARM_BOT_PIPES + TRUSS_H     # 79.760
+Z_EL_HUB_TOP = Z_BELT_TOP + 16.6               # Forearm_Hub height above Elbow_Pulley_90T (83.5)
+Z_EL_SPACER_TOP = Z_BRG3_TOP + 20.0            # Elbow top inner-race spacer Z=65.0..85.0 (20.0 mm tall, clears Forearm_Hub!)
 
-# Identical Pivot Bolt Smooth Shank Length for BOTH Shoulder & Elbow!
-# - Shoulder: head seat Z=5.5, Bridge top Z=64.5 -> span = 59.0 mm (shank 58.8 mm -> clamps Bridge firmly!)
-# - Elbow:    head seat Z=15.0, Spacer top Z=74.0 -> span = 59.0 mm (shank 58.8 mm -> clamps Bearing 3 inner race!)
-PIVOT_SHANK_LEN = 58.8
+# Pivot Bolt Smooth Shank Lengths:
+# - Shoulder: head seat Z=5.5, Bridge top Z=75.5 -> span = 70.0 mm (shank 69.8 mm -> clamps Bridge firmly through 20 mm Base_Plate!)
+# - Elbow:    head seat Z=26.0, Spacer top Z=85.0 -> span = 59.0 mm (shank 58.8 mm -> identical to existing printed Elbow bolt!)
+PIVOT_SHANK_LEN_SHOULDER = (Z_BRIDGE_TOP - PIVOT_HEAD_RECESS) - 0.2              # 69.8 mm
+PIVOT_SHANK_LEN_ELBOW    = (Z_EL_SPACER_TOP - (Z_SH_BOT + PIVOT_HEAD_RECESS)) - 0.2  # 58.8 mm
 
-# Pen Head & SG90 Z-height (Pen_Head_Mount sits flat at Z=36.5; Pen_Rack_Holder sits flat at Z=26.0)
-Z_PEN_MOUNT_BOT = 36.5       # Exact 45-deg ramp from Z=36.5 up to socket bottom Z=55.9 (19.4 mm rise / 19.4 mm run!)
-Z_SG90_CENTER = 53.5
-Z_PEN_RACK_BOT = 26.0
+# Pen Head & SG90 Z-height (all upper/forearm parts keep identical dimensions, shifted up with Z_BASE_TOP)
+Z_PEN_MOUNT_BOT = Z_BELT_TOP - 19.4            # Exact 45-deg ramp from Z=47.5 up to socket bottom Z=66.9 (19.4 mm rise / 19.4 mm run!)
+Z_SG90_CENTER = Z_PEN_MOUNT_BOT + 17.0         # 64.5
+Z_PEN_RACK_BOT = Z_PEN_MOUNT_BOT - 10.5        # 37.0 (marker barrel spans Z=26..131 -> collar grabs barrel cleanly at Z=37..59!)
 RACK_PRESSURE_ANGLE = 25.0
 
 # Initial assembled pose angles (degrees, arm sweeping in -Y whiteboard workspace)
@@ -655,7 +657,7 @@ def build_base_plate():
         for lx, ly in MOTOR_BOLT_LOCAL:
             wx = mx + lx * ca - ly * sa
             wy = my + lx * sa + ly * ca
-            base = base.cut(make_chamfered_m3_counterbore(wx, wy, 0.0, Z_BASE_TOP + 1.0))
+            base = base.cut(make_chamfered_m3_counterbore(wx, wy, 0.0, Z_BASE_TOP + 1.0, head_d=BASE_M3_HEAD_DEPTH))
 
     # Locating pocket + bottom M3 counterbores for Bridge_Riser
     r_pock = rounded_rect_prism(
@@ -665,7 +667,7 @@ def build_base_plate():
     )
     base = base.cut(r_pock)
     for cx, cy in BRIDGE_BOLT_COORDS:
-        base = base.cut(make_chamfered_m3_counterbore(cx, cy, 0.0, Z_BASE_TOP + 1.0))
+        base = base.cut(make_chamfered_m3_counterbore(cx, cy, 0.0, Z_BASE_TOP + 1.0, head_d=BASE_M3_HEAD_DEPTH))
 
     # Printable M25 Pivot Bolt: flush anti-rotation T-head pocket (Z=0..5.5) + matching Double-D bore!
     head_pock = rounded_rect_prism(
@@ -896,21 +898,23 @@ def build_bearing_spacer(height):
 
 def build_elbow_base():
     """
-    100% flat-bottomed Elbow Base sized for Ø25 mm printable bolt & 6905 Bearing 3 seat at Z=45.0!
+    100% flat-bottomed Elbow Base sized for Ø25 mm printable bolt & 6905 Bearing 3 seat!
     """
+    z_col_start = Z_SH_BOT + 17.0
+    z_el_sw = Z_BELT_BOT - 9.5
     hub_low = Part.makeCylinder(23.5, 18.0, Vector(0, 0, Z_SH_BOT))
-    # Vertical column stepping cleanly down to Ø30.0 mm inner-race seat at Z=45.0 (zero overhang!)
-    col_mid = Part.makeCylinder(17.5, Z_BRG3_BOT - 2.5 - 26.5, Vector(0, 0, 26.5))
+    # Vertical column stepping cleanly down to Ø30.0 mm inner-race seat at Z_BRG3_BOT (zero overhang!)
+    col_mid = Part.makeCylinder(17.5, Z_BRG3_BOT - 2.5 - z_col_start, Vector(0, 0, z_col_start))
     col_seat = Part.makeCylinder(BRG_SPACER_OD / 2.0, 3.0, Vector(0, 0, Z_BRG3_BOT - 3.0))
 
     bridge = Part.makeBox(28.0, 18.4, 18.0, Vector(-30.0, -9.2, Z_SH_BOT))
     sock_block, sock_cuts = make_truss_socket(-27.0, SOCKET_DEPTH, Z_UARM_BOT_PIPES, dir_x=-1, add_clamp=True)
-    # Grounded limit-switch pedestal (Z=9.5..35.0, aligned with R=24.5 mm cam on Elbow_Pulley_90T!)
-    sw_pedestal = rounded_rect_prism(-32.0, -26.0, 13.5, 13.0, 2.0, 35.0 - Z_SH_BOT, Z_SH_BOT)
+    # Grounded limit-switch pedestal (aligned with R=24.5 mm cam on Elbow_Pulley_90T!)
+    sw_pedestal = rounded_rect_prism(-32.0, -26.0, 13.5, 13.0, 2.0, z_el_sw - Z_SH_BOT, Z_SH_BOT)
 
     part = hub_low.fuse(col_mid).fuse(col_seat).fuse(bridge).fuse(sock_block).fuse(sw_pedestal)
 
-    # Flush T-head anti-rotation pocket (Z=9.5..15.0) + matching Ø25.25 double-D bore!
+    # Flush T-head anti-rotation pocket + matching Ø25.25 double-D bore!
     head_pock = rounded_rect_prism(
         -(PIVOT_FLAT_HALF + 0.25), -(PIVOT_HEAD_L / 2.0 + 0.25),
         2.0 * (PIVOT_FLAT_HALF + 0.25), PIVOT_HEAD_L + 0.5,
@@ -921,7 +925,7 @@ def build_elbow_base():
 
     # 2x M2 holes for Elbow KW10-Z1P Limit Switch (center X=-26.0, Y=-19.5 ± 3.25)
     for sy in (-22.75, -16.25):
-        part = part.cut(Part.makeCylinder(M2_HOLE / 2.0, 12.0, Vector(-26.0, sy, 24.0)))
+        part = part.cut(Part.makeCylinder(M2_HOLE / 2.0, 12.0, Vector(-26.0, sy, z_el_sw - 11.0)))
     for c in sock_cuts:
         part = part.cut(c)
     return part
@@ -949,8 +953,9 @@ def build_elbow_pulley_90t():
     # (gliding CW onto the lever with >1 mm body clearance) while leaving -140 deg through 0 deg
     # (180 deg full extension) all the way to +180 deg completely unobstructed!
     cam_ang = math.radians(10.0)
-    cam = Part.makeCylinder(2.6, Z_BELT_BOT - 36.5 + 0.5,
-                            Vector(24.5 * math.cos(cam_ang), 24.5 * math.sin(cam_ang), 36.5))
+    z_cam_bot = Z_BELT_BOT - 8.0
+    cam = Part.makeCylinder(2.6, Z_BELT_BOT - z_cam_bot + 0.5,
+                            Vector(24.5 * math.cos(cam_ang), 24.5 * math.sin(cam_ang), z_cam_bot))
     part = pulley.fuse(cam)
 
     # Open-bottom (prints OPEN-TOP upside-down!) 6905 bearing pocket (Z=45.0..54.0) + 1.9 mm top lip (Z=54.0..55.9)
@@ -1040,7 +1045,7 @@ DT_CLEAR = 0.25
 def build_pen_head_mount():
     """100% Support-Free Pen Head Mount with 45-deg socket ramp, vertical dovetail & open-top SG90 pocket."""
     z0 = Z_PEN_MOUNT_BOT
-    z_top = 75.0
+    z_top = Z_PEN_MOUNT_BOT + 38.5
     sock_block, sock_cuts = make_truss_socket(-32.0, SOCKET_DEPTH, Z_FARM_BOT_PIPES, dir_x=-1, add_clamp=True)
 
     z_sock_bot = Z_FARM_BOT_PIPES - SOCKET_BOT_WALL  # 55.9
@@ -1147,23 +1152,23 @@ def build_pen_rack_holder():
     return part
 
 
-def build_pivot_bolt_printable():
+def build_pivot_bolt_printable(shank_len=PIVOT_SHANK_LEN_ELBOW):
     """
-    HEAVY-DUTY 3D-PRINTABLE M25/M20 PIVOT BOLT (x2: Shoulder & Elbow):
+    HEAVY-DUTY 3D-PRINTABLE M25/M20 PIVOT BOLT (Shoulder: 69.8 mm shank, Elbow: 58.8 mm shank):
     - Prints HORIZONTALLY flat on X = -9.40 mm (18.8 mm flat-to-flat, 41.0-deg overhang!)
     - Continuous longitudinal perimeters for maximum bending & shear stiffness
     - Ø24.90 mm journal fits 6905 (25 mm ID) steel inner race snugly
     - Coarse M20x2.5 45-deg printable helical thread with 45-deg lead-in tip
     """
     z_head_top = PIVOT_HEAD_H
-    z_shank_top = z_head_top + PIVOT_SHANK_LEN
+    z_shank_top = z_head_top + shank_len
     z_tip = z_shank_top + PIVOT_THREAD_LEN
 
     head = rounded_rect_prism(
         -PIVOT_FLAT_HALF, -PIVOT_HEAD_L / 2.0,
         2.0 * PIVOT_FLAT_HALF, PIVOT_HEAD_L, 1.5, PIVOT_HEAD_H, 0.0
     )
-    shank = Part.makeCylinder(PIVOT_SHANK_D / 2.0, PIVOT_SHANK_LEN + 0.2, Vector(0, 0, z_head_top - 0.2))
+    shank = Part.makeCylinder(PIVOT_SHANK_D / 2.0, shank_len + 0.2, Vector(0, 0, z_head_top - 0.2))
 
     r_min = PIVOT_THREAD_MIN_EXT / 2.0
     r_maj = PIVOT_THREAD_MAJ_EXT / 2.0
@@ -1361,7 +1366,8 @@ def generate(output_path):
     src_pen_mount    = add_source_part(doc, g_src_print, "Pen_Head_Mount", build_pen_head_mount())
     src_sg_pinion    = add_source_part(doc, g_src_print, "SG90_Pinion_20T", build_sg90_pinion_20t())
     src_pen_rack     = add_source_part(doc, g_src_print, "Pen_Rack_Holder", build_pen_rack_holder())
-    src_bolt         = add_source_part(doc, g_src_print, "Pivot_Bolt_M25xM20", build_pivot_bolt_printable())
+    src_bolt_sh      = add_source_part(doc, g_src_print, "Shoulder_Pivot_Bolt_M25xM20", build_pivot_bolt_printable(PIVOT_SHANK_LEN_SHOULDER))
+    src_bolt_el      = add_source_part(doc, g_src_print, "Elbow_Pivot_Bolt_M25xM20", build_pivot_bolt_printable(PIVOT_SHANK_LEN_ELBOW))
     src_washer       = add_source_part(doc, g_src_print, "Pivot_Washer_M20", build_pivot_washer_printable())
     src_nut          = add_source_part(doc, g_src_print, "Pivot_Nut_M20", build_pivot_nut_printable())
 
@@ -1410,7 +1416,8 @@ def generate(output_path):
         (src_pen_mount,    1, rot_upright),
         (src_sg_pinion,    1, rot_upright),
         (src_pen_rack,     1, rot_upright),
-        (src_bolt,         2, rot_bolt_flat),
+        (src_bolt_sh,      1, rot_bolt_flat),
+        (src_bolt_el,      1, rot_bolt_flat),
         (src_washer,       2, rot_upright),
         (src_nut,          2, rot_upright),
     ]
@@ -1513,18 +1520,18 @@ def generate(output_path):
     lk_sg_pinion  = add_link("SG90_Pinion_20T_Link", src_sg_pinion, pl_pen.multiply(pl_pin_jcs))
     lk_pen_rack   = add_link("Pen_Rack_Holder_Link", src_pen_rack, pl_pen)
 
-    # 2x Identical Printable M25/M20 Pivot Bolt + Washer + Nut sets
+    # 2x Printable M25/M20 Pivot Bolt + Washer + Nut sets (Shoulder bolt +11 mm longer for 20 mm Base_Plate)
     pl_bolt_sh = Placement(Vector(0, 0, 0.3), Rotation())
     pl_wash_sh = Placement(Vector(0, 0, Z_BRIDGE_TOP), Rotation())
     pl_nut_sh  = Placement(Vector(0, 0, Z_BRIDGE_TOP + PIVOT_WASHER_H), Rotation())
-    lk_bolt_sh = add_link("Shoulder_Pivot_Bolt_Link", src_bolt, pl_bolt_sh)
+    lk_bolt_sh = add_link("Shoulder_Pivot_Bolt_Link", src_bolt_sh, pl_bolt_sh)
     lk_wash_sh = add_link("Shoulder_Pivot_Washer_Link", src_washer, pl_wash_sh)
     lk_nut_sh  = add_link("Shoulder_Pivot_Nut_Link", src_nut, pl_nut_sh)
 
     pl_bolt_el_loc = Placement(Vector(0, 0, Z_SH_BOT + 0.3), Rotation())
     pl_wash_el_loc = Placement(Vector(0, 0, Z_EL_SPACER_TOP), Rotation())
     pl_nut_el_loc  = Placement(Vector(0, 0, Z_EL_SPACER_TOP + PIVOT_WASHER_H), Rotation())
-    lk_bolt_el = add_link("Elbow_Pivot_Bolt_Link", src_bolt, pl_elb.multiply(pl_bolt_el_loc))
+    lk_bolt_el = add_link("Elbow_Pivot_Bolt_Link", src_bolt_el, pl_elb.multiply(pl_bolt_el_loc))
     lk_wash_el = add_link("Elbow_Pivot_Washer_Link", src_washer, pl_elb.multiply(pl_wash_el_loc))
     lk_nut_el  = add_link("Elbow_Pivot_Nut_Link", src_nut, pl_elb.multiply(pl_nut_el_loc))
 
@@ -1561,7 +1568,7 @@ def generate(output_path):
     lk_nema2 = add_link("NEMA17_Elbow_Link", src_nema17, pl_nema2)
 
     pl_sw_sh     = Placement(Vector(60.0, -0.5, Z_BASE_TOP + 5.0), Rotation(Vector(0, 0, 1), 180.0))
-    pl_sw_el_loc = Placement(Vector(-26.0, -19.5, 35.0), Rotation(Vector(0, 0, 1), -90.0))
+    pl_sw_el_loc = Placement(Vector(-26.0, -19.5, Z_BELT_BOT - 9.5), Rotation(Vector(0, 0, 1), -90.0))
     lk_sw_sh = add_link("LimitSwitch_Shoulder_KW10_Z1P", src_kw10, pl_sw_sh)
     lk_sw_el = add_link("LimitSwitch_Elbow_KW10_Z1P", src_kw10, pl_elb.multiply(pl_sw_el_loc))
 
@@ -1731,16 +1738,22 @@ def generate(output_path):
     print(f"\nSaved native FreeCAD Assembly to: {output_path}")
     stl_dir = os.path.join(os.path.dirname(os.path.abspath(output_path)), "stl")
     os.makedirs(stl_dir, exist_ok=True)
-    for pin_obj in (src_m1_pinion, src_m2_pinion):
-        stl_path = os.path.join(stl_dir, f"{pin_obj.Name}.stl")
+    for stl_obj, stl_rot in (
+        (src_base, rot_upright),
+        (src_bolt_sh, rot_bolt_flat),
+        (src_m1_pinion, rot_upright),
+        (src_m2_pinion, rot_upright),
+    ):
+        stl_shape, _ = orient_for_print(stl_obj.Shape, stl_rot)
+        stl_path = os.path.join(stl_dir, f"{stl_obj.Name}.stl")
         try:
             import MeshPart
             m = MeshPart.meshFromShape(
-                Shape=pin_obj.Shape, LinearDeflection=0.02, AngularDeflection=0.1, Relative=False
+                Shape=stl_shape, LinearDeflection=0.02, AngularDeflection=0.1, Relative=False
             )
             m.write(stl_path)
         except Exception:
-            pin_obj.Shape.exportStl(stl_path)
+            stl_shape.exportStl(stl_path)
         print(f"Exported print-ready STL: {stl_path}")
     print(f"Printable source parts: {len(g_src_print.Group)} | Hardware source parts: {len(g_src_hw.Group)} | "
           f"Print bed items: {len(g_print_bed.Group)} | "
